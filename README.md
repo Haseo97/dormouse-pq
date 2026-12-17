@@ -1,6 +1,9 @@
-# Stellar PQ Dormant Account Recovery
+# Dormouse (`dormouse-pq`)
 
-Prototype post-quantum recovery registry for dormant classic Stellar accounts (`G...`), implementing the **ZK proof-of-seed-ownership** option outlined in the Stellar Development Foundation's *Quantum Preparedness Update* (Dec 4, 2026) on **Stellar Protocol 30 (CAP-87)**.
+> **Wake dormant Stellar accounts, quantum-safe.**  
+> *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see Mandatory Security & Honesty Limitations below).
+
+**Dormouse** (from *dormant* + the hibernating mammal that wakes back up) is a prototype post-quantum recovery registry for dormant classic Stellar accounts (`G...`), implementing the **ZK proof-of-seed-ownership** option outlined in the Stellar Development Foundation's *Quantum Preparedness Update* (Dec 4, 2026) on **Stellar Protocol 30 (CAP-87)**.
 
 The legitimate owner proves in zero knowledge that they know the original 32-byte Ed25519 **seed** behind a classic Stellar `G...` address (not merely the Ed25519 private scalar recoverable by Shor's algorithm), proves possession of a new FIPS 204 **ML-DSA-44** keypair via Soroban's native CAP-87 host function, and binds `G-address -> ML-DSA-44 pubkey` in a Soroban Recovery Registry.
 

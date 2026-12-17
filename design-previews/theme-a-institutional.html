@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dormouse — Theme A: Clean Light Institutional / Protocol Spec</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F8F9FA;
+      --surface: #FFFFFF;
+      --surface-subtle: #F1F5F9;
+      --ink: #0F172A;
+      --muted: #475569;
+      --border: #E2E8F0;
+      --accent: #1D4ED8;
+      --accent-soft: #EFF6FF;
+      --ok: #047857;
+      --ok-soft: #ECFDF5;
+      --warn: #B45309;
+      --warn-soft: #FFFBEB;
+      --err: #B91C1C;
+      --err-soft: #FEF2F2;
+      --code-bg: #0F172A;
+      --code-ink: #E2E8F0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+    .serif { font-family: 'Instrument Serif', Georgia, serif; }
+
+    /* Top spec bar */
+    .spec-banner {
+      background: var(--ink);
+      color: #CBD5E1;
+      font-size: 12px;
+      padding: 8px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .spec-banner a { color: #93C5FD; text-decoration: none; }
+    .spec-banner a:hover { text-decoration: underline; }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+    }
+    .nav-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--ink);
+    }
+    .brand-title {
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--muted);
+    }
+    .pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+
+    main {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 40px 24px 72px;
+      display: grid;
+      gap: 32px;
+    }
+
+    /* Hero */
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 36px;
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 32px;
+      align-items: center;
+    }
+    @media (max-width: 820px) { .hero { grid-template-columns: 1fr; padding: 24px; } }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-family: 'Instrument Serif', Georgia, serif;
+      font-weight: 400;
+      font-size: 46px;
+      line-height: 1.08;
+      letter-spacing: -0.015em;
+      margin-bottom: 14px;
+    }
+    .lead {
+      color: var(--muted);
+      font-size: 15px;
+      max-width: 54ch;
+      margin-bottom: 18px;
+    }
+    .honesty-callout {
+      background: var(--warn-soft);
+      border: 1px solid #FDE68A;
+      border-left: 3px solid var(--warn);
+      border-radius: 6px;
+      padding: 10px 14px;
+      font-size: 13px;
+      color: #78350F;
+      margin-bottom: 22px;
+    }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 11px 18px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #FFFFFF; }
+    .btn-secondary { background: var(--surface); border-color: var(--border); color: var(--ink); }
+
+    .formula-card {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .formula-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .formula-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      font-size: 12.5px;
+      color: var(--ink);
+      word-break: break-all;
+      margin-bottom: 12px;
+    }
+    .meta-list { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); }
+    .meta-row { display: flex; justify-content: space-between; gap: 12px; }
+    .meta-row strong { color: var(--ink); font-weight: 600; }
+
+    /* Sections */
+    .section-title {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .section-title::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    /* Spec: Palette + Fonts + Logo */
+    .spec-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr 0.8fr;
+      gap: 20px;
+    }
+    @media (max-width: 860px) { .spec-grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .card h3 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+    .swatches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .swatch {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .chip {
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      flex-shrink: 0;
+    }
+    .swatch-hex { font-weight: 600; color: var(--ink); display: block; }
+    .swatch-role { color: var(--muted); font-size: 11px; }
+
+    .font-item { padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .font-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .font-sample-serif { font-family: 'Instrument Serif', serif; font-size: 28px; line-height: 1.1; }
+    .font-sample-sans { font-size: 15px; font-weight: 600; }
+    .font-sample-mono { font-size: 13px; color: var(--accent); }
+    .font-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .logo-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 14px;
+      background: var(--surface-subtle);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      text-align: center;
+    }
+    .logo-caption { font-size: 12px; color: var(--muted); }
+
+    /* TX Cards */
+    .tx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 780px) { .tx-grid { grid-template-columns: 1fr; } }
+    .tx-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      gap: 8px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+    }
+    .badge-ok { background: var(--ok-soft); color: var(--ok); border-color: #A7F3D0; }
+    .badge-sim { background: var(--accent-soft); color: var(--accent); border-color: #BFDBFE; }
+    .badge-err { background: var(--err-soft); color: var(--err); border-color: #FECACA; }
+    .badge-warn { background: var(--warn-soft); color: var(--warn); border-color: #FDE68A; }
+
+    .kv-grid { display: grid; gap: 8px; font-size: 13px; }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--surface-subtle);
+    }
+    .kv:last-child { border-bottom: none; padding-bottom: 0; }
+    .kv span:first-child { color: var(--muted); }
+    .kv .val { font-weight: 500; text-align: right; word-break: break-all; }
+
+    /* Badges showcase */
+    .badge-board {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 780px) { .badge-board { grid-template-columns: 1fr; } }
+    .attack-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+    }
+    .attack-row p { font-size: 12.5px; color: var(--muted); }
+
+    /* CLI block */
+    .cli-block {
+      background: var(--code-bg);
+      color: var(--code-ink);
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid #1E293B;
+    }
+    .cli-bar {
+      background: #1E293B;
+      padding: 9px 16px;
+      font-size: 12px;
+      color: #94A3B8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .cli-pre {
+      padding: 18px 20px;
+      font-size: 13px;
+      line-height: 1.65;
+      overflow-x: auto;
+    }
+    .cli-comment { color: #64748B; }
+    .cli-cmd { color: #93C5FD; }
+    .cli-flag { color: #A7F3D0; }
+    .cli-warn {
+      background: rgba(245, 158, 11, 0.12);
+      border-top: 1px solid rgba(245, 158, 11, 0.25);
+      color: #FCD34D;
+      padding: 10px 20px;
+      font-size: 12.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="spec-banner mono">
+    <span>DESIGN PREVIEW A · Clean Light Institutional / Protocol Spec</span>
+    <span>Switch: <a href="theme-a-institutional.html"><strong>A: Institutional</strong></a> · <a href="theme-b-vault.html">B: Dark Vault</a> · <a href="theme-c-swiss.html">C: Editorial Swiss</a></span>
+  </div>
+
+  <header>
+    <div class="nav-inner">
+      <a class="brand" href="#">
+        <!-- Dormouse Institutional Logo: Technical line-art curled dormouse inside orbit ring -->
+        <svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-label="Dormouse Logo">
+          <circle cx="20" cy="20" r="18" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="3 2.5" opacity="0.55"/>
+          <circle cx="20" cy="20" r="14" fill="#EFF6FF" stroke="#0F172A" stroke-width="1.6"/>
+          <!-- Curled sleeping-to-waking dormouse silhouette -->
+          <path d="M13 24.5C13 18.5 17.2 14.5 22.8 14.5C26.2 14.5 28.5 16.5 28.5 19.2C28.5 22 26 23.6 23.2 23.6H19.5C17.4 23.6 16.5 25.1 17.6 26.5C18.7 27.8 21.8 28.2 25.8 26.8" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+          <!-- Round ear -->
+          <circle cx="24.5" cy="14.2" r="2.6" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.6"/>
+          <!-- Awake eye spark -->
+          <circle cx="25.6" cy="18.6" r="1.3" fill="#1D4ED8"/>
+          <!-- Orbital wake node -->
+          <circle cx="33.5" cy="8.5" r="2.5" fill="#1D4ED8"/>
+        </svg>
+        <div>
+          <div class="brand-title">Dormouse <span class="mono" style="font-size:12px;font-weight:500;color:var(--muted);">dormouse-pq</span></div>
+          <div class="brand-sub">Wake dormant Stellar accounts, quantum-safe.</div>
+        </div>
+      </a>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <span class="pill"><span class="pill-dot"></span> Stellar Testnet · Protocol 30 (CAP-87)</span>
+        <span class="pill mono">v2: CCN7...2O4V</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Preview -->
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Post-Quantum Dormant Account Recovery · Reference Spec</div>
+        <h1>Wake dormant Stellar accounts, quantum-safe.</h1>
+        <p class="lead">
+          Prove knowledge of the original 32-byte Ed25519 <strong>seed</strong> (SHA-512 preimage) behind a classic
+          Stellar <span class="mono">G...</span> address in RISC Zero, prove possession of a new FIPS 204
+          <strong>ML-DSA-44</strong> key via native CAP-87, and bind it on Soroban.
+        </p>
+        <div class="honesty-callout">
+          <strong>Cryptographic honesty:</strong> ML-DSA-44 binding and SHA-512 seed preimage are post-quantum,
+          but the current <strong>Groth16 / BN254 verification wrapper is NOT quantum-safe</strong> (vulnerable to Shor).
+          Stage 2 classic signers are not live yet.
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" type="button">Simulate on Testnet (Nonce Unchanged)</button>
+          <button class="btn btn-secondary" type="button">Submit for real · Demo Nonce = 0</button>
+        </div>
+      </div>
+
+      <div class="formula-card">
+        <div class="formula-label">Proven Statement (RISC Zero v3.2.0 Guest)</div>
+        <div class="formula-box mono">
+          pubkey == Ed25519_G * clamp(SHA-512(seed)[0..32])
+        </div>
+        <div class="meta-list">
+          <div class="meta-row"><span>Demo Account</span><strong class="mono">GD5BDZ...BVW4YB</strong></div>
+          <div class="meta-row"><span>Registry v2</span><strong class="mono">CCN7EQ...AY2O4V</strong></div>
+          <div class="meta-row"><span>Verifier (v3.2.0)</span><strong class="mono">CAE74C...K3CFRM</strong></div>
+          <div class="meta-row"><span>Canonical Journal</span><strong class="mono">196 B · Nonce 0</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Design Spec: Palette, Fonts, Logo -->
+    <section>
+      <div class="section-title">1 · Identity Spec (Palette, Typography, Logo)</div>
+      <div class="spec-grid">
+        <div class="card">
+          <h3>Color Palette (Hex)</h3>
+          <div class="swatches mono">
+            <div class="swatch"><span class="chip" style="background:#F8F9FA;"></span><div><span class="swatch-hex">#F8F9FA</span><span class="swatch-role">Porcelain Ground</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#FFFFFF;"></span><div><span class="swatch-hex">#FFFFFF</span><span class="swatch-role">Card Surface</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#0F172A;"></span><div><span class="swatch-hex">#0F172A</span><span class="swatch-role">Deep Ink</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#1D4ED8;"></span><div><span class="swatch-hex">#1D4ED8</span><span class="swatch-role">Stellar Cobalt</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#047857;"></span><div><span class="swatch-hex">#047857</span><span class="swatch-role">Verified Emerald</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#B91C1C;"></span><div><span class="swatch-hex">#B91C1C</span><span class="swatch-role">Rejected Crimson</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#B45309;"></span><div><span class="swatch-hex">#B45309</span><span class="swatch-role">Caveat Amber</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#E2E8F0;"></span><div><span class="swatch-hex">#E2E8F0</span><span class="swatch-role">Hairline Border</span></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Typography Pairing</h3>
+          <div class="font-item">
+            <div class="font-sample-serif">Dormant Account Recovery</div>
+            <div class="font-meta">Display: Instrument Serif (400) — academic protocol authority</div>
+          </div>
+          <div class="font-item">
+            <div class="font-sample-sans">Verify ML-DSA-44 Challenge &amp; Bind Key</div>
+            <div class="font-meta">Body / UI: IBM Plex Sans (400 / 500 / 600 / 700)</div>
+          </div>
+          <div class="font-item">
+            <div class="font-sample-mono mono">CCN7EQRN...MAVAY2O4V · 37,154,252 insns</div>
+            <div class="font-meta">Data / Addresses / CLI: IBM Plex Mono (400 / 500 / 600)</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Logo Concept</h3>
+          <div class="logo-stage">
+            <svg width="78" height="78" viewBox="0 0 40 40" fill="none">
+              <circle cx="20" cy="20" r="18" stroke="#1D4ED8" stroke-width="1.4" stroke-dasharray="3 2.5" opacity="0.55"/>
+              <circle cx="20" cy="20" r="14" fill="#EFF6FF" stroke="#0F172A" stroke-width="1.6"/>
+              <path d="M13 24.5C13 18.5 17.2 14.5 22.8 14.5C26.2 14.5 28.5 16.5 28.5 19.2C28.5 22 26 23.6 23.2 23.6H19.5C17.4 23.6 16.5 25.1 17.6 26.5C18.7 27.8 21.8 28.2 25.8 26.8" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="24.5" cy="14.2" r="2.6" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.6"/>
+              <circle cx="25.6" cy="18.6" r="1.3" fill="#1D4ED8"/>
+              <circle cx="33.5" cy="8.5" r="2.5" fill="#1D4ED8"/>
+            </svg>
+            <div class="logo-caption">Curled dormouse waking inside a dotted Stellar orbit ring; cobalt eye &amp; node signify activation.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sample Component 1: TX Cards (Simulation vs Recorded) -->
+    <section>
+      <div class="section-title">2 · Component Preview — Transaction Cards (Simulation vs Recorded)</div>
+      <div class="tx-grid">
+        <div class="card">
+          <div class="tx-head">
+            <h3 style="margin:0;">Dry-Run Result · Demo Bundle</h3>
+            <span class="badge badge-sim">SIMULATION · NONCE UNCHANGED</span>
+          </div>
+          <div class="kv-grid">
+            <div class="kv"><span>Account</span><span class="val mono">GD5BDZGASB...CCBVW4YB</span></div>
+            <div class="kv"><span>Method</span><span class="val mono">register_recovery(nonce=0)</span></div>
+            <div class="kv"><span>Estimated CPU</span><span class="val mono">37,154,252 instructions (37.2%)</span></div>
+            <div class="kv"><span>Estimated Fee</span><span class="val mono">~0.096 XLM (incl. 500k-ledger rent)</span></div>
+            <div class="kv"><span>On-chain State</span><span class="val" style="color:var(--accent);">Read-only RPC simulation · repeatable</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="tx-head">
+            <h3 style="margin:0;">Recorded Testnet Binding (v2)</h3>
+            <span class="badge badge-ok">RECORDED ON TESTNET · LEDGER 6293375</span>
+          </div>
+          <div class="kv-grid">
+            <div class="kv"><span>Account</span><span class="val mono">GDAYWOPTPQ...K3ZOIXAW</span></div>
+            <div class="kv"><span>register_recovery TX</span><span class="val mono" style="color:var(--accent);">2b7fc90c...4f317675 ↗</span></div>
+            <div class="kv"><span>verify_bound_signature</span><span class="val mono" style="color:var(--ok);">94860b85...1f80a52b (true) ↗</span></div>
+            <div class="kv"><span>Metered CPU / Fee</span><span class="val mono">37,154,252 insns · 963,404 stroops</span></div>
+            <div class="kv"><span>Account Nonce</span><span class="val mono">0 → 1 (replay locked)</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sample Component 2: Badges & Attack Rejections -->
+    <section>
+      <div class="section-title">3 · Component Preview — Status &amp; Attack Rejection Badges</div>
+      <div class="card">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+          <span class="badge badge-ok">✓ BOUND · ML-DSA-44 (CAP-87)</span>
+          <span class="badge badge-sim">◎ SIMULATION PASSED</span>
+          <span class="badge badge-warn">⚠ GROTH16/BN254 WRAP NOT PQ</span>
+          <span class="badge badge-err">✕ #10 ML_DSA_KEY_MISMATCH</span>
+          <span class="badge badge-err">✕ #13 NONCE_MISMATCH</span>
+          <span class="badge badge-err">✕ CAP-87 HOST TRAP</span>
+        </div>
+        <div class="badge-board">
+          <div class="attack-row">
+            <div><span class="badge badge-err">BLOCKED · Error(Contract, #10)</span></div>
+            <p><strong>Front-running ML-DSA key swap:</strong> “Proof tidak cocok dengan kunci ML-DSA ini (hash pubkey ML-DSA berbeda).”</p>
+          </div>
+          <div class="attack-row">
+            <div><span class="badge badge-err">BLOCKED · Error(Contract, #13)</span></div>
+            <p><strong>Replay consumed bundle:</strong> “Bundle ini sudah pernah dipakai atau nonce akun di on-chain sudah berubah.”</p>
+          </div>
+          <div class="attack-row">
+            <div><span class="badge badge-err">BLOCKED · CAP-87 HostError(Crypto)</span></div>
+            <p><strong>Rogue / corrupt ML-DSA signature:</strong> “Tanda tangan ML-DSA-44 atas challenge tidak valid.”</p>
+          </div>
+          <div class="attack-row">
+            <div><span class="badge badge-err">BLOCKED · Error(Contract, #2)</span></div>
+            <p><strong>Tampered seal / wrong seed:</strong> “Proof Groth16 tidak cocok dengan journal kanonik, seed salah, atau seal dimanipulasi.”</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sample Component 3: CLI Code Block -->
+    <section>
+      <div class="section-title">4 · Component Preview — Self-Proving CLI Block</div>
+      <div class="cli-block">
+        <div class="cli-bar mono">
+          <span>Local Prover CLI · Linux x86_64 / WSL2 Ubuntu + Docker (~5.6–7.0 min, ~9.8 GiB RAM)</span>
+          <span>dormouse-pq</span>
+        </div>
+        <pre class="cli-pre mono"><span class="cli-comment"># Generate your own recovery bundle from a disposable Testnet seed</span>
+<span class="cli-cmd">node scripts/prove-recovery.mjs</span> <span class="cli-flag">--seed</span> S... <span class="cli-flag">--out</span> my-bundle.json
+
+<span class="cli-comment"># Or from a Testnet SEP-5 mnemonic (derived locally off-guest: m/44'/148'/0')</span>
+<span class="cli-cmd">node scripts/prove-recovery.mjs</span> <span class="cli-flag">--mnemonic</span> "word1 ... word12" <span class="cli-flag">--out</span> my-bundle.json</pre>
+        <div class="cli-warn">
+          <strong>Testnet only:</strong> Never pass a real Mainnet seed or mnemonic. The CLI sends the derived public <code>G...</code> address to public Horizon to block active Mainnet accounts (use <code>--allow-offline-check</code> for air-gapped Testnet runs).
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

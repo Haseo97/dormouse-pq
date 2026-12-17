@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dormouse — Theme C: Editorial Swiss / High-Contrast Monochrome + Accent</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F4F3EE;
+      --surface: #FFFFFF;
+      --ink: #111111;
+      --muted: #525252;
+      --rule: #111111;
+      --rule-soft: #D4D2C9;
+      --accent: #E03C1F;
+      --accent-soft: #FDF0ED;
+      --ok: #146C43;
+      --ok-soft: #EDF7F1;
+      --warn: #8A5300;
+      --warn-soft: #FEF7E7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', 'Helvetica Neue', Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+
+    .spec-banner {
+      background: var(--ink);
+      color: #F4F3EE;
+      font-size: 11.5px;
+      padding: 8px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .spec-banner a { color: #FFFFFF; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,0.4); }
+    .spec-banner a:hover { border-bottom-color: var(--accent); color: #FF9C8A; }
+
+    .shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 28px 80px;
+    }
+
+    header {
+      border-bottom: 2px solid var(--rule);
+      padding: 20px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      text-decoration: none;
+      color: var(--ink);
+    }
+    .wordmark {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      text-transform: uppercase;
+    }
+    .nav-meta {
+      display: flex;
+      gap: 18px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    /* Swiss grid hero */
+    .hero {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      border-bottom: 2px solid var(--rule);
+    }
+    @media (max-width: 840px) { .hero { grid-template-columns: 1fr; } }
+    .hero-left {
+      padding: 40px 32px 40px 0;
+      border-right: 1px solid var(--rule);
+    }
+    @media (max-width: 840px) { .hero-left { padding: 28px 0; border-right: none; border-bottom: 1px solid var(--rule); } }
+    .kicker {
+      display: inline-block;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 4px 9px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-size: 50px;
+      font-weight: 800;
+      line-height: 0.98;
+      letter-spacing: -0.04em;
+      margin-bottom: 18px;
+    }
+    .lead {
+      font-size: 15.5px;
+      color: var(--muted);
+      max-width: 50ch;
+      margin-bottom: 20px;
+    }
+    .honesty {
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+      background: var(--warn-soft);
+      padding: 10px 14px;
+      font-size: 12.5px;
+      color: var(--ink);
+      margin-bottom: 24px;
+    }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      padding: 13px 20px;
+      border: 2px solid var(--ink);
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--ink); color: #FFFFFF; }
+    .btn-accent { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+    .btn-ghost { background: transparent; color: var(--ink); }
+
+    .hero-right {
+      padding: 40px 0 40px 32px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    @media (max-width: 840px) { .hero-right { padding: 28px 0; } }
+    .index-num {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .eq-box {
+      background: var(--surface);
+      border: 2px solid var(--ink);
+      padding: 16px;
+      font-size: 12.5px;
+      font-weight: 500;
+      word-break: break-all;
+    }
+    .spec-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .spec-table tr { border-top: 1px solid var(--rule-soft); }
+    .spec-table td { padding: 8px 0; }
+    .spec-table td:last-child { text-align: right; font-weight: 600; }
+
+    /* Sections */
+    .block { padding: 36px 0; border-bottom: 1px solid var(--rule); }
+    .block-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 22px;
+      gap: 12px;
+    }
+    .block-head h2 {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      text-transform: uppercase;
+    }
+
+    .grid-3 { display: grid; grid-template-columns: 1.2fr 1fr 0.8fr; gap: 24px; }
+    @media (max-width: 860px) { .grid-3 { grid-template-columns: 1fr; } }
+    .swiss-card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      padding: 20px;
+    }
+    .swiss-card h3 {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--rule-soft);
+    }
+
+    .swatches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .swatch { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+    .chip { width: 28px; height: 28px; border: 1px solid var(--ink); flex-shrink: 0; }
+    .swatch-hex { display: block; font-weight: 600; }
+    .swatch-role { font-size: 11px; color: var(--muted); }
+
+    .logo-stage {
+      background: var(--bg);
+      border: 1px solid var(--rule);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      text-align: center;
+    }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    @media (max-width: 780px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border: 1.5px solid var(--ink);
+    }
+    .tag-sim { background: var(--bg); color: var(--ink); }
+    .tag-ok { background: var(--ok); border-color: var(--ok); color: #FFFFFF; }
+    .tag-err { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+    .tag-warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+
+    .card-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 0;
+      border-top: 1px solid var(--rule-soft);
+      font-size: 13px;
+    }
+    .kv-row span:first-child { color: var(--muted); }
+
+    .attack-list { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 780px) { .attack-list { grid-template-columns: 1fr; } }
+    .attack-box {
+      border: 1px solid var(--rule);
+      background: var(--bg);
+      padding: 14px;
+      display: grid;
+      gap: 8px;
+    }
+    .attack-box p { font-size: 13px; color: var(--muted); }
+
+    .cli-wrap {
+      border: 2px solid var(--ink);
+      background: var(--ink);
+      color: #F4F3EE;
+    }
+    .cli-top {
+      background: #FFFFFF;
+      color: var(--ink);
+      border-bottom: 2px solid var(--ink);
+      padding: 10px 16px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .cli-wrap pre {
+      padding: 18px 20px;
+      font-size: 13px;
+      line-height: 1.7;
+      overflow-x: auto;
+    }
+    .c-dim { color: #8A8A8A; }
+    .c-acc { color: #FF785E; }
+    .cli-foot {
+      background: var(--accent);
+      color: #FFFFFF;
+      padding: 10px 20px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="spec-banner mono">
+    <span>DESIGN PREVIEW C · Editorial Swiss / High-Contrast Monochrome + Accent</span>
+    <span>Switch: <a href="theme-a-institutional.html">A: Institutional</a> · <a href="theme-b-vault.html">B: Dark Vault</a> · <a href="theme-c-swiss.html"><strong>C: Editorial Swiss</strong></a></span>
+  </div>
+
+  <div class="shell">
+    <header>
+      <a class="brand" href="#">
+        <!-- Dormouse Swiss Logo: Bold Bauhaus monochrome square + curled dormouse + vermilion eye -->
+        <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-label="Dormouse Swiss Logo">
+          <rect x="1" y="1" width="38" height="38" fill="#111111" stroke="#111111" stroke-width="2"/>
+          <path d="M11 26C11 18.2 16.2 13 23 13C27 13 29.8 15.2 29.8 18.6C29.8 22 26.8 23.8 23.2 23.8H18.8C16.6 23.8 15.6 25.6 16.9 27.2C18.3 28.8 22.2 29 26.8 27.4" stroke="#F4F3EE" stroke-width="2.6" stroke-linecap="square"/>
+          <circle cx="24.5" cy="12.6" r="3" fill="#111111" stroke="#F4F3EE" stroke-width="2.2"/>
+          <rect x="24.5" y="16.8" width="3.4" height="3.4" fill="#E03C1F"/>
+        </svg>
+        <div>
+          <div class="wordmark">Dormouse</div>
+          <div class="mono" style="font-size:11.5px;color:var(--muted);">dormouse-pq · Wake dormant Stellar accounts, quantum-safe.</div>
+        </div>
+      </a>
+      <div class="nav-meta mono">
+        <span>Testnet · P30 / CAP-87</span>
+        <span style="color:var(--accent);">v2: CCN7...2O4V</span>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="hero-left">
+        <span class="kicker mono">Stellar Protocol 30 · CAP-87 Reference</span>
+        <h1>Wake dormant Stellar accounts, quantum-safe.</h1>
+        <p class="lead">
+          Zero-knowledge proof of Ed25519 <strong>seed</strong> ownership (SHA-512 preimage) paired with
+          native on-chain FIPS 204 <strong>ML-DSA-44</strong> key binding on Soroban.
+        </p>
+        <div class="honesty">
+          <strong>Honesty disclosure:</strong> ML-DSA-44 binding and SHA-512 seed preimage are post-quantum,
+          but the <strong>Groth16/BN254 wrap layer is NOT quantum-safe</strong>. Stage 2 classic signers are not live yet.
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" type="button">Simulate on Testnet</button>
+          <button class="btn btn-ghost mono" type="button">Submit for real (nonce=0)</button>
+        </div>
+      </div>
+
+      <div class="hero-right">
+        <div>
+          <div class="index-num mono" style="margin-bottom:10px;">FIG 01 · ZK GUEST INVARIANT</div>
+          <div class="eq-box mono">
+            pubkey == Ed25519_G * clamp(SHA-512(seed)[0..32])
+          </div>
+        </div>
+        <table class="spec-table mono">
+          <tr><td>DEMO ACCOUNT</td><td>GD5BDZ...BVW4YB</td></tr>
+          <tr><td>REGISTRY V2</td><td>CCN7EQ...AY2O4V</td></tr>
+          <tr><td>VERIFIER (3.2.0)</td><td>CAE74C...K3CFRM</td></tr>
+          <tr><td>SEAL / JOURNAL</td><td>260 B / 196 B</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <h2>01 · Identity Spec</h2>
+        <span class="mono" style="font-size:12px;color:var(--muted);">PALETTE · TYPOGRAPHY · MARK</span>
+      </div>
+      <div class="grid-3">
+        <div class="swiss-card">
+          <h3>Color Palette (Hex)</h3>
+          <div class="swatches mono">
+            <div class="swatch"><span class="chip" style="background:#F4F3EE;"></span><div><span class="swatch-hex">#F4F3EE</span><span class="swatch-role">Warm Paper</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#FFFFFF;"></span><div><span class="swatch-hex">#FFFFFF</span><span class="swatch-role">Card White</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#111111;"></span><div><span class="swatch-hex">#111111</span><span class="swatch-role">Stark Ink</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#E03C1F;"></span><div><span class="swatch-hex">#E03C1F</span><span class="swatch-role">Signal Vermilion</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#146C43;"></span><div><span class="swatch-hex">#146C43</span><span class="swatch-role">Proof Forest</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#525252;"></span><div><span class="swatch-hex">#525252</span><span class="swatch-role">Mid Gray</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#8A5300;"></span><div><span class="swatch-hex">#8A5300</span><span class="swatch-role">Caveat Ochre</span></div></div>
+            <div class="swatch"><span class="chip" style="background:#D4D2C9;"></span><div><span class="swatch-hex">#D4D2C9</span><span class="swatch-role">Grid Hairline</span></div></div>
+          </div>
+        </div>
+
+        <div class="swiss-card">
+          <h3>Typography Pairing</h3>
+          <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--rule-soft);">
+            <div style="font-size:26px;font-weight:800;letter-spacing:-0.04em;line-height:1.05;">SWISS CLARITY</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">Display &amp; Body: Plus Jakarta Sans (500 / 700 / 800)</div>
+          </div>
+          <div>
+            <div class="mono" style="font-size:13px;font-weight:600;">CCN7EQRN...2O4V · #13 NONCE_MISMATCH</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">Technical / CLI / Proofs: IBM Plex Mono (400 / 500 / 600)</div>
+          </div>
+        </div>
+
+        <div class="swiss-card">
+          <h3>Logo Concept</h3>
+          <div class="logo-stage">
+            <svg width="74" height="74" viewBox="0 0 40 40" fill="none">
+              <rect x="1" y="1" width="38" height="38" fill="#111111" stroke="#111111" stroke-width="2"/>
+              <path d="M11 26C11 18.2 16.2 13 23 13C27 13 29.8 15.2 29.8 18.6C29.8 22 26.8 23.8 23.2 23.8H18.8C16.6 23.8 15.6 25.6 16.9 27.2C18.3 28.8 22.2 29 26.8 27.4" stroke="#F4F3EE" stroke-width="2.6" stroke-linecap="square"/>
+              <circle cx="24.5" cy="12.6" r="3" fill="#111111" stroke="#F4F3EE" stroke-width="2.2"/>
+              <rect x="24.5" y="16.8" width="3.4" height="3.4" fill="#E03C1F"/>
+            </svg>
+            <div style="font-size:12px;color:var(--muted);">Geometric Bauhaus square stamp: bold curled dormouse with a single vermilion eye pixel.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <h2>02 · Transaction Cards</h2>
+        <span class="mono" style="font-size:12px;color:var(--muted);">SIMULATION VS RECORDED ON-CHAIN</span>
+      </div>
+      <div class="grid-2">
+        <div class="swiss-card">
+          <div class="card-top">
+            <strong style="font-size:15px;">Demo Dry-Run Simulation</strong>
+            <span class="tag tag-sim mono">SIMULATION · NONCE UNCHANGED</span>
+          </div>
+          <div class="kv-row"><span>Account</span><span class="mono">GD5BDZGASB...CCBVW4YB</span></div>
+          <div class="kv-row"><span>Invocation</span><span class="mono">register_recovery(nonce=0)</span></div>
+          <div class="kv-row"><span>Est. CPU</span><span class="mono">37,154,252 insns (37.2%)</span></div>
+          <div class="kv-row"><span>Est. Fee</span><span class="mono">~0.096 XLM (500k-ledger rent)</span></div>
+          <div class="kv-row"><span>Effect</span><span>None — repeatable unlimited times</span></div>
+        </div>
+
+        <div class="swiss-card">
+          <div class="card-top">
+            <strong style="font-size:15px;">Recorded Testnet TX (v2)</strong>
+            <span class="tag tag-ok mono">RECORDED · LEDGER 6293375</span>
+          </div>
+          <div class="kv-row"><span>Account</span><span class="mono">GDAYWOPTPQ...K3ZOIXAW</span></div>
+          <div class="kv-row"><span>register_recovery</span><span class="mono" style="color:var(--accent);">2b7fc90c...4f317675 ↗</span></div>
+          <div class="kv-row"><span>verify_bound_signature</span><span class="mono" style="color:var(--ok);">94860b85...1f80a52b (true) ↗</span></div>
+          <div class="kv-row"><span>Metered CPU / Fee</span><span class="mono">37,154,252 · 963,404 stroops</span></div>
+          <div class="kv-row"><span>Nonce State</span><span class="mono">0 → 1 (replay locked)</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <h2>03 · Status &amp; Attack Rejection Badges</h2>
+        <span class="mono" style="font-size:12px;color:var(--muted);">MAPPED VIA client/src/errors.ts</span>
+      </div>
+      <div class="swiss-card">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;" class="mono">
+          <span class="tag tag-ok">BOUND · ML-DSA-44</span>
+          <span class="tag tag-sim">SIMULATION OK</span>
+          <span class="tag tag-warn">GROTH16 WRAP NOT PQ</span>
+          <span class="tag tag-err">#10 ML_DSA_KEY_MISMATCH</span>
+          <span class="tag tag-err">#13 NONCE_MISMATCH</span>
+          <span class="tag tag-err">CAP-87 CRYPTO TRAP</span>
+        </div>
+        <div class="attack-list">
+          <div class="attack-box">
+            <div><span class="tag tag-err mono">REJECTED · #10</span></div>
+            <p><strong>Front-running ML-DSA swap:</strong> Proof tidak cocok dengan kunci ML-DSA ini.</p>
+          </div>
+          <div class="attack-box">
+            <div><span class="tag tag-err mono">REJECTED · #13</span></div>
+            <p><strong>Replay consumed bundle:</strong> Bundle ini sudah pernah dipakai atau nonce berubah.</p>
+          </div>
+          <div class="attack-box">
+            <div><span class="tag tag-err mono">REJECTED · CAP-87</span></div>
+            <p><strong>Corrupt ML-DSA signature:</strong> Tanda tangan ML-DSA-44 atas challenge tidak valid.</p>
+          </div>
+          <div class="attack-box">
+            <div><span class="tag tag-err mono">REJECTED · #2</span></div>
+            <p><strong>Tampered seal / wrong seed:</strong> Proof Groth16 tidak cocok dengan journal kanonik.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" style="border-bottom:none;">
+      <div class="block-head">
+        <h2>04 · Self-Proving CLI Block</h2>
+        <span class="mono" style="font-size:12px;color:var(--muted);">LINUX / WSL2 + DOCKER · ~6–7 MIN</span>
+      </div>
+      <div class="cli-wrap mono">
+        <div class="cli-top">
+          <span>ONE-COMMAND LOCAL PROVER CLI</span>
+          <span>STARK ~302s + GROTH16 ~87s · ~9.8 GiB RAM</span>
+        </div>
+        <pre><span class="c-dim"># From a disposable Testnet Ed25519 seed</span>
+node scripts/prove-recovery.mjs <span class="c-acc">--seed</span> S... <span class="c-acc">--out</span> my-bundle.json
+
+<span class="c-dim"># From a Testnet SEP-5 mnemonic (derived locally off-guest: m/44'/148'/0')</span>
+node scripts/prove-recovery.mjs <span class="c-acc">--mnemonic</span> "word1 ... word12" <span class="c-acc">--out</span> my-bundle.json</pre>
+        <div class="cli-foot">
+          TESTNET ONLY — NEVER USE A REAL MAINNET SEED. CLI checks public Horizon with the public G-address to refuse active Mainnet accounts.
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

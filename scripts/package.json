@@ -1,5 +1,5 @@
 {
-  "name": "stellar-pq-recovery-scripts",
+  "name": "dormouse-pq-scripts",
   "private": true,
   "type": "module",
   "scripts": {

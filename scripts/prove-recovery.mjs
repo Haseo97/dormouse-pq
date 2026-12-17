@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One-command local prover CLI for Stellar PQ Dormant Account Recovery.
+ * Dormouse (dormouse-pq) — One-command local prover CLI for Stellar PQ Dormant Account Recovery.
  *
  * Generates a public `recovery-bundle.json` (RISC Zero v3.2.0 Groth16 seed proof
  * + FIPS 204 ML-DSA-44 challenge signature) WITHOUT ever writing the raw Ed25519
@@ -142,7 +142,8 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
 
   console.error("=========================================================================");
-  console.error("WARNING: STELLAR TESTNET PROTOTYPE ONLY — DO NOT USE A REAL MAINNET SEED!");
+  console.error("DORMOUSE (dormouse-pq) — STELLAR TESTNET PROTOTYPE ONLY!");
+  console.error("WARNING: NEVER USE A REAL MAINNET SEED OR MNEMONIC!");
   console.error("Groth16/BN254 wrap is NOT quantum-safe. Proving runs locally (~5-7 min).");
   console.error("=========================================================================");
 
