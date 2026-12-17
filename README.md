@@ -96,13 +96,23 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 
 ## Two Ways to Run: Pre-Generated Demo Bundle vs. Self-Proving CLI
 
-### Path 1 — Instant Demo (No Docker / No 7-Minute Proving Needed)
+### Path 1 — Instant Web Demo (No Docker / No 7-Minute Proving Needed)
 
-A pre-generated **disposable Testnet demo bundle** (`G = GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`, `nonce = 0`, unspent on `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`) is committed at:
+Run the interactive **Dormouse** web demo (Theme B: Dark Cryptographic Vault), pre-loaded with the disposable Testnet demo bundle (`demo/testnet-demo-bundle.json`, `G = GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`, `nonce = 0` unspent on `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`):
 
-- `demo/testnet-demo-bundle.json` (tagged `"demo_only": true`, generated via `scripts/prove-recovery.mjs --random-demo`, contains **zero private keys**).
+```bash
+cd web
+npm install
+npm run dev
+```
 
-Verify it against live Stellar Testnet without consuming its nonce:
+In the web demo you can:
+- Click **Simulate on Testnet** (read-only `simulateTransaction` showing live CPU instructions & fee estimate; nonce stays `0` so it can be repeated).
+- Click **Submit for real** (active only when on-chain `nonce === bundle.nonce`; turns into a live `#13 NONCE_MISMATCH` replay demo once consumed).
+- Run all **7 live Testnet attack checks** (front-running `#10`, replay `#13`, account spoofing `#9`, cross-network `#11`, cross-registry `#12`, CAP-87 corrupt ML-DSA sig, tampered Groth16 seal `#2`).
+- Test post-recovery **`verify_bound_signature`** (CAP-87 ML-DSA-44) live against recorded Testnet binding `GDAYWOPT...K3ZOIXAW` (or any newly bound uploaded bundle).
+
+Or verify the demo bundle from the CLI without consuming its nonce:
 
 ```bash
 node scripts/testnet-e2e-verify.mjs demo/testnet-demo-bundle.json pq-spike --simulate-only
@@ -135,6 +145,8 @@ The CLI automatically refuses Mainnet passphrases and queries `https://horizon.s
 - `zkvm/` — RISC Zero `v3.2.0` guest (`methods/guest`) and prover bundle host (`host`).
 - `client/src/errors.ts` — TypeScript error mapper translating all Soroban contract errors (`#1..#13`), verifier errors (`#0`), and CAP-87 host crypto traps into human-readable messages (8 unit tests).
 - `scripts/` — One-command prover CLI (`prove-recovery.mjs`), SEP-5 derivation (`sep5.mjs`), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
+- `web/` — Interactive Vite + React + TypeScript web demo (Theme B: Dark Cryptographic Vault) talking directly to live Stellar Testnet Soroban RPC.
+- `design-previews/` — 3 static HTML design explorations (Institutional, Dark Vault, Editorial Swiss).
 - `demo/testnet-demo-bundle.json` — Pre-generated disposable Testnet demo bundle (`nonce = 0`, unspent).
 
 ---

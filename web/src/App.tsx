@@ -1,0 +1,1006 @@
+import React, { useCallback, useEffect, useState } from "react";
+import demoBundleJson from "@demo/testnet-demo-bundle.json";
+import {
+  EXPLORER_CONTRACT_BASE,
+  EXPLORER_TX_BASE,
+  PINNED_IMAGE_ID,
+  RECORDED_POST_RECOVERY_VECTOR,
+  RECORDED_TESTNET_TXS,
+  REGISTRY_V2_CONTRACT,
+  VERIFIER_V32_CONTRACT,
+} from "./data/recordedEvidence";
+import {
+  type AttackId,
+  type OnChainAccountStatus,
+  type RecoveryBundle,
+  type SimulationOutcome,
+  type SubmitOutcome,
+  fetchOnChainStatus,
+  shortMiddle,
+  simulateAttackScenario,
+  simulateRegisterRecovery,
+  simulateVerifyBoundSignature,
+  submitRegisterRecoveryWithEphemeralTestnetPayer,
+} from "./lib/soroban";
+
+const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
+
+interface AttackSpec {
+  id: AttackId;
+  title: string;
+  description: string;
+  expectedCode: string;
+}
+
+const ATTACK_SPECS: AttackSpec[] = [
+  {
+    id: "frontrun",
+    title: "Front-Running (Swap Pubkey ML-DSA)",
+    description:
+      "Penyerang mengganti kunci publik ML-DSA-44 di transaksi sambil mempertahankan journal & seal korban.",
+    expectedCode: "Error(Contract, #10) · ML_DSA_KEY_MISMATCH",
+  },
+  {
+    id: "replay",
+    title: "Replay Attack (Nonce Usang / Berubah)",
+    description:
+      "Mengirim ulang bundle dengan nonce yang tidak sesuai counter on-chain akun saat ini.",
+    expectedCode: "Error(Contract, #13) · NONCE_MISMATCH",
+  },
+  {
+    id: "wrong_account",
+    title: "Account / Seed Spoofing (Akun Lain)",
+    description:
+      "Mengklaim alamat Ed25519 korban memakai proof journal yang diturunkan dari seed lain.",
+    expectedCode: "Error(Contract, #9) · ACCOUNT_MISMATCH",
+  },
+  {
+    id: "wrong_network",
+    title: "Cross-Network Replay (Jaringan Lain)",
+    description:
+      "Proof journal membawa network_id jaringan berbeda (mis. Mainnet dikirim ke Testnet).",
+    expectedCode: "Error(Contract, #11) · NETWORK_MISMATCH",
+  },
+  {
+    id: "wrong_registry",
+    title: "Cross-Registry Replay (Kontrak Lain)",
+    description:
+      "Proof journal diikat ke alamat kontrak RecoveryRegistry berbeda dari kontrak v2 ini.",
+    expectedCode: "Error(Contract, #12) · REGISTRY_MISMATCH",
+  },
+  {
+    id: "corrupt_ml_dsa_sig",
+    title: "Tanda Tangan ML-DSA-44 Rusak (CAP-87)",
+    description:
+      "Journal & pubkey cocok, tetapi tanda tangan ML-DSA-44 atas challenge dimanipulasi 1 byte.",
+    expectedCode: "HostError(Crypto) · ML_DSA_SIGNATURE_INVALID",
+  },
+  {
+    id: "tampered_seal",
+    title: "Seal Groth16 / Proof Dipalsukan",
+    description:
+      "Lolos pre-check & CAP-87 ML-DSA, tetapi byte proof BN254 Groth16 diubah sehingga ditolak verifier.",
+    expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
+  },
+];
+
+function DormouseLogo({ size = 38 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-label="Dormouse Vault Logo"
+    >
+      <polygon
+        points="20,2 35,10.5 35,29.5 20,38 5,29.5 5,10.5"
+        fill="#11161D"
+        stroke="#2DD4BF"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M13 24.5C13 18.8 17 15 22.4 15C25.8 15 28 16.8 28 19.3C28 21.8 25.7 23.3 23 23.3H19.4C17.6 23.3 16.8 24.7 17.8 26C18.9 27.3 21.9 27.5 25.4 26.3"
+        stroke="#E6EDF3"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <circle
+        cx="24"
+        cy="14.5"
+        r="2.4"
+        fill="#11161D"
+        stroke="#E6EDF3"
+        strokeWidth="1.5"
+      />
+      <circle cx="25.3" cy="18.8" r="1.4" fill="#2DD4BF" />
+    </svg>
+  );
+}
+
+export default function App() {
+  const [bundle, setBundle] = useState<RecoveryBundle>(DEMO_BUNDLE);
+  const [bundleLabel, setBundleLabel] = useState<string>(
+    "demo/testnet-demo-bundle.json (Demo Data)"
+  );
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [status, setStatus] = useState<OnChainAccountStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState<boolean>(false);
+
+  const [simLoading, setSimLoading] = useState<boolean>(false);
+  const [simResult, setSimResult] = useState<SimulationOutcome | null>(null);
+
+  const [submitLoading, setSubmitLoading] = useState<boolean>(false);
+  const [submitResult, setSubmitResult] = useState<SubmitOutcome | null>(null);
+  const [replayDemoResult, setReplayDemoResult] = useState<SimulationOutcome | null>(null);
+
+  const [attackResults, setAttackResults] = useState<
+    Partial<Record<AttackId, { loading: boolean; outcome?: SimulationOutcome }>>
+  >({});
+
+  const [pqTargetMode, setPqTargetMode] = useState<"recorded" | "loaded">("recorded");
+  const [pqVerifyLoading, setPqVerifyLoading] = useState<boolean>(false);
+  const [pqVerifyValid, setPqVerifyValid] = useState<SimulationOutcome | null>(null);
+  const [pqVerifyTampered, setPqVerifyTampered] = useState<SimulationOutcome | null>(null);
+
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+
+  const refreshStatus = useCallback(async (target: RecoveryBundle) => {
+    setStatusLoading(true);
+    try {
+      const s = await fetchOnChainStatus(
+        target.ed25519_pubkey_hex,
+        target.registry_address || REGISTRY_V2_CONTRACT
+      );
+      setStatus(s);
+    } catch {
+      setStatus(null);
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshStatus(bundle);
+  }, [bundle, refreshStatus]);
+
+  const nonceMatchesBundle = status !== null && status.nonce === bundle.nonce;
+  const bundleAlreadyConsumed = status !== null && status.nonce > bundle.nonce;
+
+  async function handleSimulate() {
+    setSimLoading(true);
+    setSimResult(null);
+    const out = await simulateRegisterRecovery(bundle);
+    setSimResult(out);
+    setSimLoading(false);
+  }
+
+  async function handleSubmitOrReplay() {
+    if (bundleAlreadyConsumed) {
+      setSimLoading(true);
+      setReplayDemoResult(null);
+      const out = await simulateRegisterRecovery(bundle);
+      setReplayDemoResult(out);
+      setSimLoading(false);
+      return;
+    }
+
+    const ok = window.confirm(
+      `Kirim transaksi register_recovery NYATA ke Stellar Testnet (kontrak v2 ${shortMiddle(
+        bundle.registry_address || REGISTRY_V2_CONTRACT,
+        6,
+        6
+      )})?\n\nAkun: ${bundle.stellar_g_address}\nNonce saat ini: ${bundle.nonce} -> akan naik menjadi ${
+        bundle.nonce + 1
+      } secara permanen di Testnet (menggunakan akun pembayar fee Testnet sementara dari Friendbot).`
+    );
+    if (!ok) return;
+
+    setSubmitLoading(true);
+    setSubmitResult(null);
+    setReplayDemoResult(null);
+    const out = await submitRegisterRecoveryWithEphemeralTestnetPayer(bundle);
+    setSubmitResult(out);
+    setSubmitLoading(false);
+    await refreshStatus(bundle);
+  }
+
+  async function handleRunAttack(id: AttackId) {
+    setAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
+    const outcome = await simulateAttackScenario(bundle, id);
+    setAttackResults((prev) => ({ ...prev, [id]: { loading: false, outcome } }));
+  }
+
+  async function handleRunAllAttacks() {
+    for (const spec of ATTACK_SPECS) {
+      await handleRunAttack(spec.id);
+    }
+  }
+
+  async function handleVerifyBound(tamper: boolean) {
+    setPqVerifyLoading(true);
+    const target =
+      pqTargetMode === "loaded" && status?.bound
+        ? {
+            ed25519PubkeyHex: bundle.ed25519_pubkey_hex,
+            messageHex: bundle.post_action_msg_hex,
+            signatureHex: bundle.post_action_sig_hex,
+            contextHex: bundle.post_action_ctx_hex,
+            registryAddress: bundle.registry_address || REGISTRY_V2_CONTRACT,
+          }
+        : {
+            ed25519PubkeyHex: RECORDED_POST_RECOVERY_VECTOR.ed25519_pubkey_hex,
+            messageHex: RECORDED_POST_RECOVERY_VECTOR.post_action_msg_hex,
+            signatureHex: RECORDED_POST_RECOVERY_VECTOR.post_action_sig_hex,
+            contextHex: RECORDED_POST_RECOVERY_VECTOR.post_action_ctx_hex,
+            registryAddress: REGISTRY_V2_CONTRACT,
+          };
+
+    const out = await simulateVerifyBoundSignature({
+      ...target,
+      tamperSignature: tamper,
+    });
+    if (tamper) setPqVerifyTampered(out);
+    else setPqVerifyValid(out);
+    setPqVerifyLoading(false);
+  }
+
+  function handleUploadBundle(e: React.ChangeEvent<HTMLInputElement>) {
+    setUploadError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as RecoveryBundle;
+        const required: (keyof RecoveryBundle)[] = [
+          "stellar_g_address",
+          "ed25519_pubkey_hex",
+          "ml_dsa_pubkey_hex",
+          "ml_dsa_signature_hex",
+          "journal_hex",
+          "seal_hex",
+        ];
+        for (const k of required) {
+          if (!parsed[k]) {
+            throw new Error(`Field "${k}" tidak ditemukan di file bundle.`);
+          }
+        }
+        setBundle(parsed);
+        setBundleLabel(`${file.name} (Uploaded Bundle)`);
+        setSimResult(null);
+        setSubmitResult(null);
+        setReplayDemoResult(null);
+        setAttackResults({});
+      } catch (err) {
+        setUploadError(err instanceof Error ? err.message : "File JSON bundle tidak valid.");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
+  function copyText(id: string, text: string) {
+    navigator.clipboard?.writeText(text);
+    setCopiedCmd(id);
+    setTimeout(() => setCopiedCmd(null), 1800);
+  }
+
+  const cliSeedCmd = `node scripts/prove-recovery.mjs --seed S... --out my-bundle.json`;
+  const cliMnemonicCmd = `node scripts/prove-recovery.mjs --mnemonic "word1 ... word12" --account-index 0 --out my-bundle.json`;
+
+  return (
+    <div>
+      {/* Sticky Topbar */}
+      <header className="topbar">
+        <div className="topbar-inner">
+          <a className="brand" href="#top">
+            <DormouseLogo size={38} />
+            <div>
+              <div className="brand-title">
+                DORMOUSE <span className="brand-repo mono">/ dormouse-pq</span>
+              </div>
+              <div className="brand-sub">Wake dormant Stellar accounts, quantum-safe.</div>
+            </div>
+          </a>
+          <div className="nav-chips mono">
+            <span className="chip">
+              <span className="pulse" /> STELLAR TESTNET · PROTOCOL 30 (CAP-87)
+            </span>
+            <a
+              className="chip"
+              href={`${EXPLORER_CONTRACT_BASE}${REGISTRY_V2_CONTRACT}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              REGISTRY v2: {shortMiddle(REGISTRY_V2_CONTRACT, 4, 4)} ↗
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <main id="top" className="container">
+        {/* HERO + PROBLEM STATEMENT */}
+        <section className="hero">
+          <div>
+            <div className="eyebrow mono">POST-QUANTUM DORMANT ACCOUNT RECOVERY · REFERENCE DEMO</div>
+            <h1>Wake dormant Stellar accounts, quantum-safe.</h1>
+            <p className="hero-lead">
+              Saat <strong>Q-Day</strong> tiba, penyerang kuantum (algoritma Shor) dapat menurunkan{" "}
+              <strong>private scalar Ed25519</strong> dari public key akun Stellar yang lama dorman,
+              tetapi <strong>tidak bisa membalik SHA-512</strong> untuk menemukan{" "}
+              <strong>seed 32-byte</strong> aslinya. <strong>Dormouse</strong> membuktikan
+              kepemilikan seed dalam RISC Zero zkVM lalu mengikat kunci baru{" "}
+              <strong>ML-DSA-44 (FIPS 204 / CAP-87)</strong> di Soroban.
+            </p>
+            <div className="callout callout-warn mono" style={{ marginBottom: 18 }}>
+              <strong>[HONESTY NOTICE]</strong> Binding ML-DSA-44 (CAP-87) &amp; bukti preimage
+              SHA-512 seed tahan kuantum, tetapi lapisan <strong>wrap Groth16 / BN254 TIDAK tahan kuantum</strong>{" "}
+              (rentan Shor). Stage 2 (PQ signer untuk akun klasik) belum live; kontrak ini adalah
+              implementasi acuan Recovery Registry.
+            </div>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleSimulate}
+                disabled={simLoading}
+              >
+                {simLoading ? "Simulating via Testnet RPC..." : "Simulate on Testnet"}
+              </button>
+              <button
+                type="button"
+                className={
+                  bundleAlreadyConsumed
+                    ? "btn btn-danger mono"
+                    : "btn btn-secondary mono"
+                }
+                onClick={handleSubmitOrReplay}
+                disabled={
+                  submitLoading ||
+                  statusLoading ||
+                  (!nonceMatchesBundle && !bundleAlreadyConsumed)
+                }
+              >
+                {submitLoading
+                  ? "Submitting TX to Testnet..."
+                  : bundleAlreadyConsumed
+                    ? "Test Replay Attack (Expect #13)"
+                    : `Submit for real [nonce=${bundle.nonce}]`}
+              </button>
+            </div>
+          </div>
+
+          <div className="vault-box mono">
+            <div className="vault-box-head">
+              <span>PROVEN STATEMENT · RISC ZERO v3.2.0</span>
+              <span style={{ color: "var(--accent)" }}>
+                IMAGE {shortMiddle(PINNED_IMAGE_ID, 4, 4)}
+              </span>
+            </div>
+            <div className="vault-eq">
+              pubkey == Ed25519_G * clamp(SHA-512(seed)[0..32])
+            </div>
+            <div className="kv-list">
+              <div className="kv-row">
+                <span>REGISTRY_V2</span>
+                <a
+                  className="kv-val"
+                  href={`${EXPLORER_CONTRACT_BASE}${REGISTRY_V2_CONTRACT}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {shortMiddle(REGISTRY_V2_CONTRACT, 6, 6)} ↗
+                </a>
+              </div>
+              <div className="kv-row">
+                <span>VERIFIER_3.2</span>
+                <a
+                  className="kv-val"
+                  href={`${EXPLORER_CONTRACT_BASE}${VERIFIER_V32_CONTRACT}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {shortMiddle(VERIFIER_V32_CONTRACT, 6, 6)} ↗
+                </a>
+              </div>
+              <div className="kv-row">
+                <span>JOURNAL / SEAL</span>
+                <span className="kv-val">196 B canonical / 260 B Groth16</span>
+              </div>
+              <div className="kv-row">
+                <span>ML_DSA_CONTEXT</span>
+                <span className="kv-val">stellar-pq-recovery-v1</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 1: INTERACTIVE RECOVERY CONSOLE */}
+        <section>
+          <div className="section-head mono">
+            01 · Interactive Recovery Console (Simulate vs Submit)
+          </div>
+          <div className="grid-2">
+            {/* Left: Loaded Bundle + Live Nonce State */}
+            <div className="card">
+              <div className="card-header">
+                <div>
+                  <h2>Loaded Recovery Bundle</h2>
+                  <div className="small muted mono">{bundleLabel}</div>
+                </div>
+                {bundle.demo_only ? (
+                  <span className="badge b-warn mono">DEMO DATA ONLY</span>
+                ) : (
+                  <span className="badge b-sim mono">USER BUNDLE</span>
+                )}
+              </div>
+
+              <div className="kv-list mono" style={{ marginBottom: 16 }}>
+                <div className="kv-row">
+                  <span>dormant_account</span>
+                  <span className="kv-val">{shortMiddle(bundle.stellar_g_address, 10, 8)}</span>
+                </div>
+                <div className="kv-row">
+                  <span>bundle_nonce</span>
+                  <span className="kv-val">{bundle.nonce}</span>
+                </div>
+                <div className="kv-row">
+                  <span>onchain_nonce</span>
+                  <span className="kv-val">
+                    {statusLoading ? (
+                      "querying RPC..."
+                    ) : status ? (
+                      <span
+                        className={
+                          status.nonce === bundle.nonce
+                            ? "badge b-ok"
+                            : "badge b-err"
+                        }
+                      >
+                        {status.nonce}{" "}
+                        {status.nonce === bundle.nonce
+                          ? "(UNSPENT · READY)"
+                          : "(CONSUMED · REPLAY LOCKED)"}
+                      </span>
+                    ) : (
+                      "RPC unavailable"
+                    )}
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span>ml_dsa_pk_hash</span>
+                  <span className="kv-val">{shortMiddle(bundle.ml_dsa_pubkey_hash_hex, 10, 8)}</span>
+                </div>
+                <div className="kv-row">
+                  <span>journal_digest</span>
+                  <span className="kv-val">{shortMiddle(bundle.journal_digest_hex, 10, 8)}</span>
+                </div>
+                <div className="kv-row">
+                  <span>seal_selector</span>
+                  <span className="kv-val">0x{bundle.seal_hex.slice(0, 8)} (260 B)</span>
+                </div>
+              </div>
+
+              <div className="btn-row">
+                <label className="file-label mono">
+                  Upload recovery-bundle.json
+                  <input type="file" accept="application/json,.json" onChange={handleUploadBundle} />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm mono"
+                  onClick={() => {
+                    setBundle(DEMO_BUNDLE);
+                    setBundleLabel("demo/testnet-demo-bundle.json (Demo Data)");
+                    setSimResult(null);
+                    setSubmitResult(null);
+                    setReplayDemoResult(null);
+                    setAttackResults({});
+                  }}
+                >
+                  Reset Demo Bundle
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm mono"
+                  onClick={() => refreshStatus(bundle)}
+                  disabled={statusLoading}
+                >
+                  Refresh Nonce
+                </button>
+              </div>
+              {uploadError && (
+                <div className="callout callout-err small" style={{ marginTop: 12 }}>
+                  {uploadError}
+                </div>
+              )}
+            </div>
+
+            {/* Right: Simulation / Submission Output */}
+            <div className="card">
+              <div className="card-header">
+                <h2>Execution Output</h2>
+                {submitResult?.ok ? (
+                  <span className="badge b-ok mono">RECORDED ON TESTNET</span>
+                ) : simResult?.ok ? (
+                  <span className="badge b-sim mono">SIMULATION · NONCE UNCHANGED</span>
+                ) : (
+                  <span className="badge b-sim mono">LIVE SOROBAN RPC</span>
+                )}
+              </div>
+
+              <p className="small muted" style={{ marginBottom: 14 }}>
+                <strong>Simulasi</strong> menjalankan{" "}
+                <span className="mono">simulateTransaction</span> nyata di node Soroban Testnet
+                tanpa mengubah state atau nonce (bisa diulang kapan saja).{" "}
+                <strong>Submit for real</strong> mengirim transaksi permanen ke Testnet dan
+                menaikkan nonce <span className="mono">0 → 1</span>.
+              </p>
+
+              <div className="btn-row" style={{ marginBottom: 16 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleSimulate}
+                  disabled={simLoading}
+                >
+                  {simLoading ? "Running simulateTransaction..." : "Simulate on Testnet"}
+                </button>
+                <button
+                  type="button"
+                  className={
+                    bundleAlreadyConsumed
+                      ? "btn btn-danger btn-sm mono"
+                      : "btn btn-secondary btn-sm mono"
+                  }
+                  onClick={handleSubmitOrReplay}
+                  disabled={
+                    submitLoading ||
+                    statusLoading ||
+                    (!nonceMatchesBundle && !bundleAlreadyConsumed)
+                  }
+                >
+                  {submitLoading
+                    ? "Funding Friendbot & Sending..."
+                    : bundleAlreadyConsumed
+                      ? "Test Replay Attack (#13)"
+                      : "Submit for real (Friendbot Fee-Payer)"}
+                </button>
+              </div>
+
+              {simResult && (
+                <div
+                  className={`callout ${simResult.ok ? "callout-sim" : "callout-err"}`}
+                  style={{ marginBottom: 12 }}
+                >
+                  <div
+                    className="mono"
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      marginBottom: 8,
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>
+                      {simResult.ok
+                        ? "SIMULATION PASSED (READ-ONLY — NONCE UNCHANGED)"
+                        : `SIMULATION REJECTED · ${simResult.error?.code}`}
+                    </span>
+                    {simResult.latestLedger && <span>LEDGER {simResult.latestLedger}</span>}
+                  </div>
+                  {simResult.ok ? (
+                    <div className="kv-list mono">
+                      <div className="kv-row">
+                        <span>CPU Instructions</span>
+                        <span className="kv-val">
+                          {simResult.cpuInstructions?.toLocaleString()} (
+                          {simResult.cpuPctOfLimit?.toFixed(1)}% of 100M)
+                        </span>
+                      </div>
+                      <div className="kv-row">
+                        <span>Estimated Total Fee</span>
+                        <span className="kv-val">
+                          {simResult.estimatedTotalFeeStroops?.toLocaleString()} stroops (
+                          {simResult.estimatedTotalXlm})
+                        </span>
+                      </div>
+                      <div className="kv-row">
+                        <span>Persistent Write</span>
+                        <span className="kv-val">{simResult.writeBytes} bytes</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="small">
+                      <strong>{simResult.error?.title}:</strong> {simResult.error?.message}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {submitResult && (
+                <div
+                  className={`callout ${submitResult.ok ? "callout-ok" : "callout-err"}`}
+                  style={{ marginBottom: 12 }}
+                >
+                  {submitResult.ok ? (
+                    <div className="mono small">
+                      <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                        RECORDED ON TESTNET · LEDGER {submitResult.ledger}
+                      </div>
+                      <div>
+                        TX:{" "}
+                        <a
+                          href={`${EXPLORER_TX_BASE}${submitResult.txHash}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {submitResult.txHash} ↗
+                        </a>
+                      </div>
+                      <div>
+                        CPU: {submitResult.cpuInstructions?.toLocaleString()} insns · Fee payer:{" "}
+                        {shortMiddle(submitResult.feePayerPublicKey || "", 6, 6)}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="small">
+                      <strong>{submitResult.error?.title}:</strong> {submitResult.error?.message}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {replayDemoResult && (
+                <div className="callout callout-err">
+                  <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                    REPLAY BLOCKED · {replayDemoResult.error?.code} (#
+                    {replayDemoResult.error?.contractCode})
+                  </div>
+                  <div className="small">{replayDemoResult.error?.message}</div>
+                </div>
+              )}
+
+              {!simResult && !submitResult && !replayDemoResult && (
+                <div className="vault-box mono small muted">
+                  Klik <strong>Simulate on Testnet</strong> untuk memverifikasi proof Groth16 +
+                  tanda tangan ML-DSA-44 bundle demo langsung di node Soroban Testnet (tanpa
+                  mengubah nonce).
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 2: LIVE ATTACK SIMULATION PANEL */}
+        <section>
+          <div className="section-head mono">
+            02 · Live Testnet Attack Rejection Panel (via client/src/errors.ts)
+          </div>
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2>Uji Serangan Langsung ke Kontrak v2 (Read-Only Simulation)</h2>
+                <p className="small muted">
+                  Setiap tombol memutasi bundle aktif lalu mengirim{" "}
+                  <span className="mono">simulateTransaction</span> nyata ke{" "}
+                  <span className="mono">{shortMiddle(REGISTRY_V2_CONTRACT, 6, 6)}</span> dan
+                  memetakan error via <span className="mono">client/src/errors.ts</span>.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm mono"
+                onClick={handleRunAllAttacks}
+              >
+                Run All {ATTACK_SPECS.length} Live Attack Checks
+              </button>
+            </div>
+
+            <div className="attack-grid">
+              {ATTACK_SPECS.map((spec) => {
+                const state = attackResults[spec.id];
+                const err = state?.outcome?.error;
+                return (
+                  <div
+                    key={spec.id}
+                    className={`attack-card ${err ? "rejected" : ""}`}
+                  >
+                    <div className="attack-head">
+                      <strong style={{ fontSize: 13.5 }}>{spec.title}</strong>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm mono"
+                        disabled={state?.loading}
+                        onClick={() => handleRunAttack(spec.id)}
+                      >
+                        {state?.loading ? "Testing..." : "Simulate"}
+                      </button>
+                    </div>
+                    <p className="attack-desc">{spec.description}</p>
+                    <div className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
+                      Expected: {spec.expectedCode}
+                    </div>
+                    {state?.outcome && (
+                      <div className={err ? "callout callout-err" : "callout callout-warn"}>
+                        {err ? (
+                          <>
+                            <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                              BLOCKED · {err.code}
+                              {err.contractCode !== undefined ? ` (#${err.contractCode})` : ""} ·{" "}
+                              {err.layer}
+                            </div>
+                            <div className="small">{err.message}</div>
+                          </>
+                        ) : (
+                          <div className="small">Unexpected simulation pass!</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 3: POST-RECOVERY ML-DSA-44 SIGNATURE VERIFICATION */}
+        <section>
+          <div className="section-head mono">
+            03 · Post-Recovery ML-DSA-44 Authentication (verify_bound_signature)
+          </div>
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2>Verifikasi Tanda Tangan ML-DSA-44 Pasca-Recovery (CAP-87)</h2>
+                <p className="small muted">
+                  Setelah akun dorman terikat di registry, kontrak dapat memverifikasi tanda tangan
+                  ML-DSA-44 (2420 B) atas pesan aksi baru secara native via CAP-87.
+                </p>
+              </div>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className={`btn btn-sm mono ${
+                    pqTargetMode === "recorded" ? "btn-primary" : "btn-secondary"
+                  }`}
+                  onClick={() => {
+                    setPqTargetMode("recorded");
+                    setPqVerifyValid(null);
+                    setPqVerifyTampered(null);
+                  }}
+                >
+                  Recorded Account (GDAYWOPT...)
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm mono ${
+                    pqTargetMode === "loaded" ? "btn-primary" : "btn-secondary"
+                  }`}
+                  disabled={!status?.bound}
+                  onClick={() => {
+                    setPqTargetMode("loaded");
+                    setPqVerifyValid(null);
+                    setPqVerifyTampered(null);
+                  }}
+                >
+                  Loaded Bundle {status?.bound ? "(Bound)" : "(Not Bound Yet)"}
+                </button>
+              </div>
+            </div>
+
+            <div className="kv-list mono" style={{ marginBottom: 16 }}>
+              <div className="kv-row">
+                <span>bound_account</span>
+                <span className="kv-val">
+                  {pqTargetMode === "loaded" && status?.bound
+                    ? bundle.stellar_g_address
+                    : RECORDED_POST_RECOVERY_VECTOR.stellar_g_address}
+                </span>
+              </div>
+              <div className="kv-row">
+                <span>action_context</span>
+                <span className="kv-val">stellar-pq-action-v1 (FIPS 204)</span>
+              </div>
+              <div className="kv-row">
+                <span>signature_size</span>
+                <span className="kv-val">2,420 bytes (ML-DSA-44)</span>
+              </div>
+            </div>
+
+            <div className="btn-row" style={{ marginBottom: 14 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={pqVerifyLoading}
+                onClick={() => handleVerifyBound(false)}
+              >
+                {pqVerifyLoading ? "Simulating..." : "Simulate Valid ML-DSA-44 Signature"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm mono"
+                disabled={pqVerifyLoading}
+                onClick={() => handleVerifyBound(true)}
+              >
+                Simulate Tampered Signature (1 Byte Flipped)
+              </button>
+            </div>
+
+            <div className="grid-2">
+              {pqVerifyValid && (
+                <div className={`callout ${pqVerifyValid.ok ? "callout-ok" : "callout-err"}`}>
+                  <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                    {pqVerifyValid.ok
+                      ? "SIMULATION PASSED · CAP-87 ML-DSA-44 RETURNED TRUE"
+                      : `FAILED · ${pqVerifyValid.error?.code}`}
+                  </div>
+                  {pqVerifyValid.ok ? (
+                    <div className="mono small">
+                      CPU: {pqVerifyValid.cpuInstructions?.toLocaleString()} insns (
+                      {pqVerifyValid.cpuPctOfLimit?.toFixed(2)}%) · Est. Fee:{" "}
+                      {pqVerifyValid.estimatedTotalFeeStroops?.toLocaleString()} stroops (
+                      {pqVerifyValid.estimatedTotalXlm})
+                    </div>
+                  ) : (
+                    <div className="small">{pqVerifyValid.error?.message}</div>
+                  )}
+                </div>
+              )}
+
+              {pqVerifyTampered && (
+                <div className="callout callout-err">
+                  <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                    BLOCKED ON TESTNET · {pqVerifyTampered.error?.code} (
+                    {pqVerifyTampered.error?.layer})
+                  </div>
+                  <div className="small">{pqVerifyTampered.error?.message}</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 4: RECORDED ON-CHAIN EVIDENCE */}
+        <section>
+          <div className="section-head mono">
+            04 · Recorded Stellar Testnet Transactions (Permanent On-Chain Proof)
+          </div>
+          <div className="grid-2">
+            {RECORDED_TESTNET_TXS.map((tx) => (
+              <div key={tx.id} className="card">
+                <div className="card-header">
+                  <h3>{tx.label}</h3>
+                  <span className="badge b-ok mono">{tx.badge}</span>
+                </div>
+                <div className="kv-list mono" style={{ marginBottom: 10 }}>
+                  <div className="kv-row">
+                    <span>account / contract</span>
+                    <span className="kv-val">{shortMiddle(tx.accountOrContract, 8, 8)}</span>
+                  </div>
+                  <div className="kv-row">
+                    <span>tx_hash</span>
+                    <a
+                      className="kv-val"
+                      href={`${EXPLORER_TX_BASE}${tx.txHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {shortMiddle(tx.txHash, 10, 8)} ↗
+                    </a>
+                  </div>
+                  <div className="kv-row">
+                    <span>ledger / cpu</span>
+                    <span className="kv-val">
+                      #{tx.ledger} · {tx.cpuInsns} insns
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span>fee_charged</span>
+                    <span className="kv-val">{tx.feeStroops}</span>
+                  </div>
+                </div>
+                <p className="small muted">{tx.note}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* SECTION 5: SELF-PROVING CLI */}
+        <section>
+          <div className="section-head mono">05 · Generate Your Own Recovery Proof Locally</div>
+          <div className="term mono">
+            <div className="term-bar">
+              <span>
+                Linux x86_64 / Windows WSL2 Ubuntu + Docker Engine · ~5.6–7.0 min · ~9.8 GiB RAM
+              </span>
+              <span style={{ color: "var(--accent)" }}>SEED NEVER LEAVES YOUR DEVICE</span>
+            </div>
+            <pre>
+              <span className="t-dim">
+                # 1. From a disposable Testnet Ed25519 secret seed (S...)
+              </span>
+              {"\n"}
+              <span className="t-prompt">$</span> {cliSeedCmd}
+              {"\n\n"}
+              <span className="t-dim">
+                # 2. From a disposable Testnet SEP-5 mnemonic (BIP-39 + SLIP-10 m/44&apos;/148&apos;/0&apos; derived off-guest)
+              </span>
+              {"\n"}
+              <span className="t-prompt">$</span> {cliMnemonicCmd}
+              {"\n\n"}
+              <span className="t-dim">
+                # 3. Upload the resulting my-bundle.json above to simulate or submit on Testnet
+              </span>
+            </pre>
+            <div
+              style={{
+                padding: "10px 20px",
+                borderTop: "1px solid var(--border)",
+                display: "flex",
+                gap: 10,
+                flexWrap: "wrap",
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mono"
+                onClick={() => copyText("seed", cliSeedCmd)}
+              >
+                {copiedCmd === "seed" ? "Copied --seed command ✓" : "Copy --seed command"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mono"
+                onClick={() => copyText("mnemonic", cliMnemonicCmd)}
+              >
+                {copiedCmd === "mnemonic" ? "Copied --mnemonic command ✓" : "Copy --mnemonic command"}
+              </button>
+            </div>
+            <div className="term-foot">
+              <strong>TESTNET ONLY — NEVER USE A REAL MAINNET SEED OR MNEMONIC.</strong> Proving
+              runs locally (STARK ~252–327s + Groth16 Docker wrap ~87–94s). The CLI sends only the
+              derived public <code>G...</code> address to public Horizon to refuse active Mainnet
+              accounts (pass <code>--allow-offline-check</code> for air-gapped Testnet runs).
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 6: HONEST LIMITATIONS */}
+        <section>
+          <div className="section-head mono">06 · Security Boundaries &amp; Honest Limitations</div>
+          <ul className="limit-list">
+            <li>
+              <strong>Lapisan wrap Groth16 / BN254 TIDAK tahan kuantum:</strong> Meskipun STARK
+              internal (FRI/Poseidon2) dan tanda tangan ML-DSA-44 (CAP-87) tahan kuantum, wrap
+              Groth16 di atas kurva BN254 tetap rentan terhadap algoritma Shor (penyerang kuantum
+              bisa memalsukan proof Groth16). Versi protokol produksi membutuhkan verifier STARK/FRI
+              atau ZK post-quantum native di Stellar Core / Soroban.
+            </li>
+            <li>
+              <strong>Stage 2 belum live — ini adalah implementasi acuan:</strong> Kontrak{" "}
+              <span className="mono">RecoveryRegistryContract</span> mencatat binding{" "}
+              <span className="mono">G → ML-DSA-44</span> dan menyediakan{" "}
+              <span className="mono">verify_bound_signature</span>, tetapi belum bisa menandatangani
+              atau mengambil alih transaksi akun klasik secara native sebelum Stage 2 (Q1 2027).
+            </li>
+            <li>
+              <strong>Desain Nonce tanpa kedaluwarsa:</strong> Replay tertutup karena{" "}
+              <span className="mono">nonce</span> naik <span className="mono">0 → 1</span>; bundle
+              yang belum disubmit tetap valid sampai nonce naik, tetapi front-running tetap tertutup
+              karena <span className="mono">ml_dsa_pubkey_hash</span> terikat di proof &amp;
+              tanda tangan ML-DSA.
+            </li>
+            <li>
+              <strong>Verifier belum diaudit:</strong>{" "}
+              <span className="mono">NethermindEth/stellar-risc0-verifier</span> berstatus{" "}
+              <em>not audited</em>; proyek ini hanya untuk demonstrasi di Stellar Testnet.
+            </li>
+          </ul>
+        </section>
+      </main>
+    </div>
+  );
+}

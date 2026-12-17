@@ -162,17 +162,16 @@ export function mapSorobanRecoveryError(err: unknown): MappedRecoveryError {
     }
   }
 
-  // 2. CAP-87 ML-DSA-44 host trap: `Error(Crypto, InvalidInput)` from `verify_sig_ml_dsa_44`
+  // 2. CAP-87 ML-DSA-44 host trap: `Error(Crypto, InvalidInput)` from `verify_sig_ml_dsa_44`.
+  // In Soroban RPC `simulateTransaction`, `sim.error` may omit the host function name and
+  // report only `HostError: Error(Crypto, InvalidInput)`. In RecoveryRegistry, `ml_dsa_44_verify`
+  // is the sole host crypto function that can trap with `InvalidInput`.
   if (/Error\(Crypto,\s*InvalidInput\)/i.test(raw)) {
-    const isMlDsa = /ml_dsa_44|verify_sig_ml_dsa/i.test(raw);
     return {
-      code: isMlDsa ? "ML_DSA_SIGNATURE_INVALID" : "HOST_CRYPTO_ERROR",
-      title: isMlDsa
-        ? "Tanda tangan ML-DSA-44 tidak valid"
-        : "Verifikasi kriptografi host gagal",
-      message: isMlDsa
-        ? "Tanda tangan ML-DSA-44 atas challenge tidak valid (kunci ML-DSA bukan milik pemohon, signature rusak, atau context FIPS 204 salah)."
-        : "Operasi kriptografi native Soroban menolak input yang diberikan.",
+      code: "ML_DSA_SIGNATURE_INVALID",
+      title: "Tanda tangan ML-DSA-44 tidak valid",
+      message:
+        "Tanda tangan ML-DSA-44 atas challenge tidak valid (kunci ML-DSA bukan milik pemohon, signature rusak, atau context FIPS 204 salah).",
       layer: "cap87_host",
       raw,
     };

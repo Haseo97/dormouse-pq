@@ -49,13 +49,17 @@ test("maps forged journal / wrong seed ZK proof failure (#2 and verifier #0)", (
   assert.equal(m0.contractCode, 0);
 });
 
-test("maps CAP-87 ML-DSA-44 HostError Crypto trap", () => {
-  const mapped = mapSorobanRecoveryError(
+test("maps CAP-87 ML-DSA-44 HostError Crypto trap (CLI and bare RPC)", () => {
+  const mappedCli = mapSorobanRecoveryError(
     "HostError: Error(Crypto, InvalidInput): [failed verification, ML_DSA_44] escalating error to VM trap from failed host function call: verify_sig_ml_dsa_44"
   );
-  assert.equal(mapped.code, "ML_DSA_SIGNATURE_INVALID");
-  assert.equal(mapped.layer, "cap87_host");
-  assert.match(mapped.message, /Tanda tangan ML-DSA-44 atas challenge tidak valid/i);
+  assert.equal(mappedCli.code, "ML_DSA_SIGNATURE_INVALID");
+  assert.equal(mappedCli.layer, "cap87_host");
+  assert.match(mappedCli.message, /Tanda tangan ML-DSA-44 atas challenge tidak valid/i);
+
+  const mappedRpc = mapSorobanRecoveryError("HostError: Error(Crypto, InvalidInput)");
+  assert.equal(mappedRpc.code, "ML_DSA_SIGNATURE_INVALID");
+  assert.equal(mappedRpc.layer, "cap87_host");
 });
 
 test("maps malformed journal (#7), empty seal (#6), and unbound account (#4)", () => {

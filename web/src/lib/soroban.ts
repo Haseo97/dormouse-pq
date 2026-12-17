@@ -1,0 +1,452 @@
+import {
+  Account,
+  BASE_FEE,
+  Contract,
+  Keypair,
+  Networks,
+  TransactionBuilder,
+  rpc,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
+import { mapSorobanRecoveryError, type MappedRecoveryError } from "@client/errors.ts";
+import {
+  REGISTRY_V2_CONTRACT,
+  TESTNET_FRIENDBOT_URL,
+  TESTNET_RPC_URL,
+} from "../data/recordedEvidence";
+
+export interface RecoveryBundle {
+  demo_only?: boolean;
+  warning?: string;
+  key_source_kind?: string;
+  generated_at_utc?: string;
+  stellar_g_address: string;
+  ed25519_pubkey_hex: string;
+  ml_dsa_pubkey_hex: string;
+  ml_dsa_pubkey_hash_hex: string;
+  ml_dsa_signature_hex: string;
+  ml_dsa_context_hex: string;
+  post_action_msg_hex: string;
+  post_action_ctx_hex: string;
+  post_action_sig_hex: string;
+  seal_hex: string;
+  image_id_hex: string;
+  journal_hex: string;
+  journal_digest_hex: string;
+  registry_address: string;
+  registry_id_hex: string;
+  network_passphrase: string;
+  network_id_hex: string;
+  nonce: number;
+  benchmarks?: {
+    stark_time_secs: number;
+    groth16_wrap_time_secs: number;
+    total_time_secs: number;
+    segments: number;
+    user_cycles: number;
+    total_cycles: number;
+    stark_seal_bytes: number;
+    groth16_seal_bytes: number;
+  };
+}
+
+export interface OnChainAccountStatus {
+  nonce: number;
+  bound: boolean;
+  boundAtLedger?: number;
+  mlDsaPubkeyHashHex?: string;
+  registryContract: string;
+}
+
+export interface SimulationOutcome {
+  ok: boolean;
+  cpuInstructions?: number;
+  cpuPctOfLimit?: number;
+  writeBytes?: number;
+  minResourceFeeStroops?: number;
+  estimatedTotalFeeStroops?: number;
+  estimatedTotalXlm?: string;
+  latestLedger?: number;
+  error?: MappedRecoveryError;
+}
+
+export interface SubmitOutcome {
+  ok: boolean;
+  txHash?: string;
+  ledger?: number;
+  feePayerPublicKey?: string;
+  cpuInstructions?: number;
+  estimatedFeeStroops?: number;
+  error?: MappedRecoveryError;
+}
+
+export type AttackId =
+  | "frontrun"
+  | "replay"
+  | "wrong_account"
+  | "wrong_network"
+  | "wrong_registry"
+  | "corrupt_ml_dsa_sig"
+  | "tampered_seal";
+
+const server = new rpc.Server(TESTNET_RPC_URL);
+// Standard dummy public key used strictly for read-only Soroban RPC simulateTransaction calls
+const SIM_SOURCE_KEY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
+
+export function hexToUint8Array(hex: string): Uint8Array {
+  const clean = hex.trim().replace(/^0x/i, "");
+  if (clean.length % 2 !== 0) {
+    throw new Error("Invalid hex length");
+  }
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+export function uint8ArrayToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export function flipHexByte(hex: string, byteIndex: number): string {
+  const bytes = hexToUint8Array(hex);
+  bytes[byteIndex] ^= 0xff;
+  return uint8ArrayToHex(bytes);
+}
+
+export function shortMiddle(str: string, head = 8, tail = 8): string {
+  if (str.length <= head + tail + 3) return str;
+  return `${str.slice(0, head)}...${str.slice(-tail)}`;
+}
+
+export function formatStroopsToXlm(stroops: number): string {
+  return `${(stroops / 1e7).toFixed(5)} XLM`;
+}
+
+function buildContractTx(
+  sourcePublicKey: string,
+  sequence: string,
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[]
+) {
+  const account = new Account(sourcePublicKey, sequence);
+  const contract = new Contract(contractId);
+  return new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(contract.call(method, ...args))
+    .setTimeout(60)
+    .build();
+}
+
+function toScBytes(hex: string): xdr.ScVal {
+  // @stellar/stellar-sdk v14 accepts plain Uint8Array in browser without Buffer polyfill
+  return xdr.ScVal.scvBytes(
+    hexToUint8Array(hex) as unknown as Parameters<typeof xdr.ScVal.scvBytes>[0]
+  );
+}
+
+export async function fetchOnChainStatus(
+  ed25519PubkeyHex: string,
+  registryAddress: string = REGISTRY_V2_CONTRACT
+): Promise<OnChainAccountStatus> {
+  const pkVal = toScBytes(ed25519PubkeyHex);
+
+  const nonceTx = buildContractTx(SIM_SOURCE_KEY, "0", registryAddress, "get_nonce", [pkVal]);
+  const bindTx = buildContractTx(SIM_SOURCE_KEY, "0", registryAddress, "get_binding", [pkVal]);
+
+  const [nonceSim, bindSim] = await Promise.all([
+    server.simulateTransaction(nonceTx),
+    server.simulateTransaction(bindTx),
+  ]);
+
+  let nonce = 0;
+  if (rpc.Api.isSimulationSuccess(nonceSim) && nonceSim.result) {
+    const rawNonce = scValToNative(nonceSim.result.retval);
+    nonce = Number(rawNonce ?? 0);
+  }
+
+  let bound = false;
+  let boundAtLedger: number | undefined;
+  let mlDsaPubkeyHashHex: string | undefined;
+  if (rpc.Api.isSimulationSuccess(bindSim) && bindSim.result) {
+    const native = scValToNative(bindSim.result.retval);
+    if (native && typeof native === "object") {
+      bound = true;
+      boundAtLedger = Number(native.bound_at_ledger);
+      if (native.ml_dsa_pubkey_hash instanceof Uint8Array) {
+        mlDsaPubkeyHashHex = uint8ArrayToHex(native.ml_dsa_pubkey_hash);
+      }
+    }
+  }
+
+  return {
+    nonce,
+    bound,
+    boundAtLedger,
+    mlDsaPubkeyHashHex,
+    registryContract: registryAddress,
+  };
+}
+
+function buildRegisterArgs(params: {
+  ed25519_pubkey_hex: string;
+  ml_dsa_pubkey_hex: string;
+  ml_dsa_signature_hex: string;
+  journal_hex: string;
+  seal_hex: string;
+}): xdr.ScVal[] {
+  return [
+    toScBytes(params.ed25519_pubkey_hex),
+    toScBytes(params.ml_dsa_pubkey_hex),
+    toScBytes(params.ml_dsa_signature_hex),
+    toScBytes(params.journal_hex),
+    toScBytes(params.seal_hex),
+  ];
+}
+
+function parseSimSuccess(sim: rpc.Api.SimulateTransactionSuccessResponse): SimulationOutcome {
+  const resources = sim.transactionData.build().resources();
+  const cpuInstructions = resources.instructions();
+  const writeBytes = resources.writeBytes();
+  const minResourceFeeStroops = Number(sim.minResourceFee || "0");
+  const estimatedTotalFeeStroops = minResourceFeeStroops + Number(BASE_FEE);
+  return {
+    ok: true,
+    cpuInstructions,
+    cpuPctOfLimit: (cpuInstructions / 100_000_000) * 100,
+    writeBytes,
+    minResourceFeeStroops,
+    estimatedTotalFeeStroops,
+    estimatedTotalXlm: formatStroopsToXlm(estimatedTotalFeeStroops),
+    latestLedger: sim.latestLedger,
+  };
+}
+
+export async function simulateRegisterRecovery(
+  bundle: RecoveryBundle,
+  overrideRegistry?: string
+): Promise<SimulationOutcome> {
+  const targetRegistry = overrideRegistry || bundle.registry_address || REGISTRY_V2_CONTRACT;
+  const tx = buildContractTx(
+    SIM_SOURCE_KEY,
+    "0",
+    targetRegistry,
+    "register_recovery",
+    buildRegisterArgs(bundle)
+  );
+
+  try {
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return {
+        ok: false,
+        latestLedger: sim.latestLedger,
+        error: mapSorobanRecoveryError(sim.error),
+      };
+    }
+    return parseSimSuccess(sim);
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapSorobanRecoveryError(err),
+    };
+  }
+}
+
+export async function simulateAttackScenario(
+  bundle: RecoveryBundle,
+  attack: AttackId
+): Promise<SimulationOutcome> {
+  const mutated = {
+    ed25519_pubkey_hex: bundle.ed25519_pubkey_hex,
+    ml_dsa_pubkey_hex: bundle.ml_dsa_pubkey_hex,
+    ml_dsa_signature_hex: bundle.ml_dsa_signature_hex,
+    journal_hex: bundle.journal_hex,
+    seal_hex: bundle.seal_hex,
+  };
+
+  // Canonical 196-byte journal offsets:
+  // [0..4] version | [4..36] ed25519_pubkey | [36..92] stellar_g_address |
+  // [92..124] ml_dsa_pubkey_hash | [124..156] network_id | [156..188] registry_id | [188..196] nonce
+  switch (attack) {
+    case "frontrun":
+      // Attacker swaps ML-DSA public key while keeping victim's journal + proof
+      mutated.ml_dsa_pubkey_hex = flipHexByte(bundle.ml_dsa_pubkey_hex, 0);
+      break;
+    case "replay":
+      // Journal carries stale/mismatched nonce (byte 195 flipped)
+      mutated.journal_hex = flipHexByte(bundle.journal_hex, 195);
+      break;
+    case "wrong_account":
+      // Attacker claims another account's pubkey using this proof's journal
+      mutated.ed25519_pubkey_hex = flipHexByte(bundle.ed25519_pubkey_hex, 0);
+      break;
+    case "wrong_network":
+      // Journal was generated for another Stellar network (network_id byte 124 flipped)
+      mutated.journal_hex = flipHexByte(bundle.journal_hex, 124);
+      break;
+    case "wrong_registry":
+      // Journal was generated for another RecoveryRegistry contract (registry_id byte 156 flipped)
+      mutated.journal_hex = flipHexByte(bundle.journal_hex, 156);
+      break;
+    case "corrupt_ml_dsa_sig":
+      // Corrupts ML-DSA-44 challenge signature -> hits CAP-87 HostError(Crypto, InvalidInput)
+      mutated.ml_dsa_signature_hex = flipHexByte(bundle.ml_dsa_signature_hex, 0);
+      break;
+    case "tampered_seal":
+      // Flips a byte inside the 256B BN254 Groth16 proof (after 4B selector) -> hits verifier #2
+      mutated.seal_hex = flipHexByte(bundle.seal_hex, 6);
+      break;
+  }
+
+  const tx = buildContractTx(
+    SIM_SOURCE_KEY,
+    "0",
+    bundle.registry_address || REGISTRY_V2_CONTRACT,
+    "register_recovery",
+    buildRegisterArgs(mutated)
+  );
+
+  try {
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return {
+        ok: false,
+        latestLedger: sim.latestLedger,
+        error: mapSorobanRecoveryError(sim.error),
+      };
+    }
+    return parseSimSuccess(sim);
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapSorobanRecoveryError(err),
+    };
+  }
+}
+
+export async function simulateVerifyBoundSignature(params: {
+  registryAddress?: string;
+  ed25519PubkeyHex: string;
+  messageHex: string;
+  signatureHex: string;
+  contextHex: string;
+  tamperSignature?: boolean;
+}): Promise<SimulationOutcome> {
+  const registry = params.registryAddress || REGISTRY_V2_CONTRACT;
+  const sigHex = params.tamperSignature
+    ? flipHexByte(params.signatureHex, 0)
+    : params.signatureHex;
+
+  const args = [
+    toScBytes(params.ed25519PubkeyHex),
+    toScBytes(params.messageHex),
+    toScBytes(sigHex),
+    toScBytes(params.contextHex),
+  ];
+
+  const tx = buildContractTx(SIM_SOURCE_KEY, "0", registry, "verify_bound_signature", args);
+  try {
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return {
+        ok: false,
+        latestLedger: sim.latestLedger,
+        error: mapSorobanRecoveryError(sim.error),
+      };
+    }
+    return parseSimSuccess(sim);
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapSorobanRecoveryError(err),
+    };
+  }
+}
+
+/**
+ * Submits `register_recovery` for real on Stellar Testnet using a freshly generated,
+ * Friendbot-funded ephemeral Testnet fee-payer account (no Freighter required because
+ * the ZK seed proof + ML-DSA-44 signature is the sole authorization).
+ */
+export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
+  bundle: RecoveryBundle
+): Promise<SubmitOutcome> {
+  const targetRegistry = bundle.registry_address || REGISTRY_V2_CONTRACT;
+  try {
+    const feePayer = Keypair.random();
+    const fbRes = await fetch(`${TESTNET_FRIENDBOT_URL}?addr=${feePayer.publicKey()}`);
+    if (!fbRes.ok) {
+      throw new Error(`Friendbot funding failed (HTTP ${fbRes.status})`);
+    }
+
+    const sourceAccount = await server.getAccount(feePayer.publicKey());
+    const contract = new Contract(targetRegistry);
+    const tx = new TransactionBuilder(sourceAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(contract.call("register_recovery", ...buildRegisterArgs(bundle)))
+      .setTimeout(60)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return {
+        ok: false,
+        feePayerPublicKey: feePayer.publicKey(),
+        error: mapSorobanRecoveryError(sim.error),
+      };
+    }
+
+    const simParsed = parseSimSuccess(sim);
+    const assembled = rpc.assembleTransaction(tx, sim).build();
+    assembled.sign(feePayer);
+
+    const sent = await server.sendTransaction(assembled);
+    if (sent.status === "ERROR") {
+      return {
+        ok: false,
+        feePayerPublicKey: feePayer.publicKey(),
+        error: mapSorobanRecoveryError(sent.errorResult?.toXDR("base64") || "sendTransaction ERROR"),
+      };
+    }
+
+    // Poll getTransaction until confirmed
+    let finalRes = await server.getTransaction(sent.hash);
+    for (let i = 0; i < 25 && finalRes.status === "NOT_FOUND"; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      finalRes = await server.getTransaction(sent.hash);
+    }
+
+    if (finalRes.status !== "SUCCESS") {
+      return {
+        ok: false,
+        txHash: sent.hash,
+        feePayerPublicKey: feePayer.publicKey(),
+        error: mapSorobanRecoveryError(`Transaction status: ${finalRes.status}`),
+      };
+    }
+
+    return {
+      ok: true,
+      txHash: sent.hash,
+      ledger: finalRes.ledger,
+      feePayerPublicKey: feePayer.publicKey(),
+      cpuInstructions: simParsed.cpuInstructions,
+      estimatedFeeStroops: simParsed.estimatedTotalFeeStroops,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapSorobanRecoveryError(err),
+    };
+  }
+}

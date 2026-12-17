@@ -1,6 +1,7 @@
 target/
 zkvm/target/
 node_modules/
+web/dist/
 test_snapshots/
 .env
 *.wasm
