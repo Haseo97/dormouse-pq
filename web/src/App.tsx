@@ -1027,6 +1027,20 @@ export default function App() {
           </ul>
         </section>
       </main>
+
+      <footer className="site-footer mono">
+        <div className="site-footer-inner">
+          <span>Built for Stellar Hacks: Full Orbit (Dec 2026)</span>
+          <a
+            href="https://github.com/Haseo97/dormouse-pq"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open source on GitHub · MIT License ↗
+          </a>
+          <span>Stellar Testnet only · Unaudited reference prototype</span>
+        </div>
+      </footer>
     </div>
   );
 }
