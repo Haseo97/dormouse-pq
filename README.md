@@ -1,6 +1,7 @@
 # Dormouse (`dormouse-pq`)
 
 > **Wake dormant Stellar accounts, quantum-safe.**  
+> **Live Web Demo (Stellar Testnet):** https://dormouse-pq.vercel.app  
 > *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see Mandatory Security & Honesty Limitations below).
 
 **Dormouse** (from *dormant* + the hibernating mammal that wakes back up) is a prototype post-quantum recovery registry for dormant classic Stellar accounts (`G...`), implementing the **ZK proof-of-seed-ownership** option outlined in the Stellar Development Foundation's *Quantum Preparedness Update* (Dec 4, 2026) on **Stellar Protocol 30 (CAP-87)**.
@@ -98,7 +99,7 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 
 ### Path 1 — Instant Web Demo (No Docker / No 7-Minute Proving Needed)
 
-Run the interactive **Dormouse** web demo (Theme B: Dark Cryptographic Vault), pre-loaded with the disposable Testnet demo bundle (`demo/testnet-demo-bundle.json`, `G = GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`, `nonce = 0` unspent on `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`):
+Open the hosted demo directly at **https://dormouse-pq.vercel.app**, or run the interactive **Dormouse** web demo locally (Theme B: Dark Cryptographic Vault), pre-loaded with the disposable Testnet demo bundle (`demo/testnet-demo-bundle.json`, `G = GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`, `nonce = 0` unspent on `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`):
 
 ```bash
 cd web
