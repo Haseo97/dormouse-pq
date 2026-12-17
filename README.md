@@ -49,6 +49,7 @@ In the Stellar Development Foundation's [Introducing the Quantum Preparedness Pl
 2. **Reference implementation only — Stage 2 is not live yet:**  
    - Classic Stellar accounts do not yet support native ML-DSA signers (Stage 2 is scheduled for Q1 2027).
    - Bindings recorded in `RecoveryRegistryContract` demonstrate the verification flow and allow post-recovery ML-DSA-44 authentication via `verify_bound_signature`, but **do not yet alter or authorize transactions on classic Stellar accounts natively**.
+   - **Stateless post-recovery signature demo (`verify_bound_signature`):** `verify_bound_signature` is a pure post-recovery authentication demo with **no per-action replay protection** (unlike `register_recovery`, which increments an on-chain `nonce`). A production smart-account or Stage 2 authorization path must enforce an incrementing **per-action nonce / sequence number** (and domain/expiry binding) on every signed action.
 3. **Never send raw Stellar seeds to an untrusted remote prover:**  
    - Because the private witness is the raw 32-byte Ed25519 seed, STARK proving MUST run locally on the owner's machine. Only the STARK-to-Groth16 wrap (whose input is a zero-knowledge STARK receipt containing no seed) could safely be offloaded.
 4. **Unaudited on-chain verifier:**  

@@ -807,6 +807,15 @@ export default function App() {
               </div>
             </div>
 
+            <div className="callout callout-warn small" style={{ marginBottom: 14 }}>
+              <strong>Stateless Demo Scope:</strong>{" "}
+              <span className="mono">verify_bound_signature</span> is a post-recovery authentication
+              demo with <strong>no per-action replay protection</strong> (only{" "}
+              <span className="mono">register_recovery</span> enforces an on-chain nonce). A
+              production smart-account or Stage 2 signer must bind an incrementing{" "}
+              <strong>per-action nonce / sequence number</strong> into every signed action.
+            </div>
+
             <div className="kv-list mono" style={{ marginBottom: 16 }}>
               <div className="kv-row">
                 <span>bound_account</span>
@@ -1000,6 +1009,15 @@ export default function App() {
               an unsubmitted bundle remains valid until the nonce advances, while front-running is
               blocked because <span className="mono">ml_dsa_pubkey_hash</span> is bound inside both
               the proof journal and the ML-DSA-44 signature.
+            </li>
+            <li>
+              <strong>
+                Stateless <span className="mono">verify_bound_signature</span> (no per-action replay
+                protection):
+              </strong>{" "}
+              <span className="mono">verify_bound_signature</span> is a post-recovery authentication
+              demo and does not track or consume action nonces. Production authorization flows must
+              include an incrementing per-action nonce / sequence number and domain/expiry binding.
             </li>
             <li>
               <strong>Unaudited verifier contract:</strong>{" "}
