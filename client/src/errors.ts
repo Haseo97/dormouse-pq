@@ -4,7 +4,7 @@
  *
  * Maps both typed contract errors (`Error(Contract, #N)`) and Soroban host traps
  * (`HostError: Error(Crypto, InvalidInput)` from `verify_sig_ml_dsa_44`) into
- * consistent, human-readable Indonesian messages ready for CLI and UI layers.
+ * consistent, human-readable English messages ready for CLI and UI layers.
  */
 
 export type RecoveryErrorCode =
@@ -42,84 +42,85 @@ const CONTRACT_ERROR_MAP: Record<
 > = {
   1: {
     code: "NOT_INITIALIZED",
-    title: "Kontrak belum diinisialisasi",
-    message: "Kontrak RecoveryRegistry belum dikonfigurasi dengan verifier dan image ID.",
+    title: "Contract not initialized",
+    message: "The RecoveryRegistry contract has not been configured with a verifier and image ID.",
     layer: "contract_precheck",
   },
   2: {
     code: "INVALID_ZK_PROOF",
-    title: "Proof ZK ditolak verifier",
+    title: "ZK proof rejected by verifier",
     message:
-      "Proof Groth16 tidak cocok dengan journal kanonik, seed salah, image ID berbeda, atau seal dimanipulasi.",
+      "The Groth16 proof does not match the canonical journal, uses the wrong seed or image ID, or the seal was tampered with.",
     layer: "risc0_verifier",
   },
   3: {
     code: "INVALID_STELLAR_ADDRESS",
-    title: "Alamat Stellar tidak valid",
+    title: "Invalid Stellar address",
     message:
-      "Alamat G pada journal tidak valid atau tidak sesuai dengan kunci publik Ed25519 target.",
+      "The Stellar G-address in the journal is invalid or does not match the target Ed25519 public key.",
     layer: "contract_precheck",
   },
   4: {
     code: "NOT_BOUND",
-    title: "Akun belum terikat kunci ML-DSA",
-    message: "Akun Stellar ini belum memiliki binding kunci ML-DSA-44 di registry.",
+    title: "Account not bound to an ML-DSA key",
+    message: "This Stellar account does not have a bound ML-DSA-44 key in the registry yet.",
     layer: "contract_precheck",
   },
   5: {
     code: "NONCE_OVERFLOW",
-    title: "Nonce melampaui batas",
-    message: "Counter nonce akun sudah mencapai nilai maksimum.",
+    title: "Nonce overflow",
+    message: "The account nonce counter has reached its maximum value.",
     layer: "contract_precheck",
   },
   6: {
     code: "EMPTY_SEAL",
-    title: "Seal proof kosong",
-    message: "Bundle tidak menyertakan byte proof Groth16 (seal).",
+    title: "Empty proof seal",
+    message: "The recovery bundle does not include Groth16 proof seal bytes.",
     layer: "contract_precheck",
   },
   7: {
     code: "MALFORMED_JOURNAL",
-    title: "Format journal rusak",
-    message: "Journal harus berupa payload kanonik tepat 196 byte.",
+    title: "Malformed journal",
+    message: "The journal must be an exact 196-byte canonical payload.",
     layer: "contract_precheck",
   },
   8: {
     code: "UNSUPPORTED_JOURNAL_VERSION",
-    title: "Versi journal tidak didukung",
-    message: "Bundle menggunakan versi format journal yang tidak didukung kontrak ini.",
+    title: "Unsupported journal version",
+    message: "This bundle uses a journal format version not supported by the contract.",
     layer: "contract_precheck",
   },
   9: {
     code: "ACCOUNT_MISMATCH",
-    title: "Proof untuk akun lain",
-    message: "Proof pada bundle ini dibuat untuk alamat Stellar lain, bukan akun target.",
+    title: "Proof generated for another account",
+    message: "This proof bundle belongs to a different Stellar account, not the target account.",
     layer: "contract_precheck",
   },
   10: {
     code: "ML_DSA_KEY_MISMATCH",
-    title: "Kunci ML-DSA tidak cocok dengan proof",
+    title: "Proof does not match this ML-DSA key",
     message:
-      "Proof tidak cocok dengan kunci ML-DSA ini (hash pubkey ML-DSA berbeda; percobaan substitusi kunci / front-running ditolak).",
+      "Proof does not match this ML-DSA public key (ML-DSA pubkey hash mismatch; key substitution / front-running attempt rejected).",
     layer: "contract_precheck",
   },
   11: {
     code: "NETWORK_MISMATCH",
-    title: "Jaringan Stellar tidak cocok",
-    message: "Proof dibuat untuk jaringan lain (misalnya Testnet vs Mainnet).",
+    title: "Wrong Stellar network",
+    message: "This proof was generated for a different Stellar network (e.g., Mainnet vs Testnet).",
     layer: "contract_precheck",
   },
   12: {
     code: "REGISTRY_MISMATCH",
-    title: "Kontrak registry tidak cocok",
-    message: "Proof dibuat untuk kontrak RecoveryRegistry lain (cross-registry replay ditolak).",
+    title: "Wrong registry contract",
+    message:
+      "This proof was generated for a different RecoveryRegistry contract (cross-registry replay rejected).",
     layer: "contract_precheck",
   },
   13: {
     code: "NONCE_MISMATCH",
-    title: "Bundle sudah dipakai / nonce usang",
+    title: "Bundle already used or stale nonce",
     message:
-      "Bundle ini sudah pernah dipakai atau nonce akun di on-chain sudah berubah (replay ditolak).",
+      "This bundle has already been used or the account's on-chain nonce has changed (replay rejected).",
     layer: "contract_precheck",
   },
 };
@@ -169,9 +170,9 @@ export function mapSorobanRecoveryError(err: unknown): MappedRecoveryError {
   if (/Error\(Crypto,\s*InvalidInput\)/i.test(raw)) {
     return {
       code: "ML_DSA_SIGNATURE_INVALID",
-      title: "Tanda tangan ML-DSA-44 tidak valid",
+      title: "Invalid ML-DSA-44 signature",
       message:
-        "Tanda tangan ML-DSA-44 atas challenge tidak valid (kunci ML-DSA bukan milik pemohon, signature rusak, atau context FIPS 204 salah).",
+        "ML-DSA-44 signature verification failed (applicant does not control this ML-DSA key, signature bytes were corrupted, or FIPS 204 context mismatch).",
       layer: "cap87_host",
       raw,
     };
@@ -181,8 +182,8 @@ export function mapSorobanRecoveryError(err: unknown): MappedRecoveryError {
   if (/Budget|ExceededLimit|Error\(Budget/i.test(raw)) {
     return {
       code: "BUDGET_EXCEEDED",
-      title: "Batas resource Soroban terlampaui",
-      message: "Transaksi melebihi batas CPU atau memori Soroban.",
+      title: "Soroban resource budget exceeded",
+      message: "The transaction exceeded Soroban CPU or memory limits.",
       layer: "soroban_runtime",
       raw,
     };
@@ -192,8 +193,8 @@ export function mapSorobanRecoveryError(err: unknown): MappedRecoveryError {
   if (/ECONNREFUSED|ETIMEDOUT|fetch failed|network|502|503|504/i.test(raw)) {
     return {
       code: "NETWORK_RPC_ERROR",
-      title: "Gagal terhubung ke RPC Stellar",
-      message: "Tidak dapat menghubungi node Soroban RPC. Periksa koneksi jaringan lalu coba lagi.",
+      title: "Failed to reach Stellar RPC",
+      message: "Unable to contact the Soroban RPC node. Check your network connection and try again.",
       layer: "network",
       raw,
     };
@@ -201,8 +202,8 @@ export function mapSorobanRecoveryError(err: unknown): MappedRecoveryError {
 
   return {
     code: "UNKNOWN_ERROR",
-    title: "Transaksi gagal",
-    message: "Terjadi error tak dikenal saat memproses transaksi pemulihan.",
+    title: "Transaction failed",
+    message: "An unexpected error occurred while processing the recovery transaction.",
     layer: "soroban_runtime",
     raw,
   };

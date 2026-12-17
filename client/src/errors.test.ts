@@ -9,7 +9,7 @@ test("maps front-running ML-DSA pubkey mismatch (#10)", () => {
   assert.equal(mapped.code, "ML_DSA_KEY_MISMATCH");
   assert.equal(mapped.contractCode, 10);
   assert.equal(mapped.layer, "contract_precheck");
-  assert.match(mapped.message, /Proof tidak cocok dengan kunci ML-DSA ini/i);
+  assert.match(mapped.message, /Proof does not match this ML-DSA public key/i);
 });
 
 test("maps replayed bundle / stale nonce (#13)", () => {
@@ -18,25 +18,25 @@ test("maps replayed bundle / stale nonce (#13)", () => {
   );
   assert.equal(mapped.code, "NONCE_MISMATCH");
   assert.equal(mapped.contractCode, 13);
-  assert.match(mapped.message, /Bundle ini sudah pernah dipakai/i);
+  assert.match(mapped.message, /already been used/i);
 });
 
 test("maps wrong Stellar network (#11)", () => {
   const mapped = mapSorobanRecoveryError("HostError: Error(Contract, #11)");
   assert.equal(mapped.code, "NETWORK_MISMATCH");
-  assert.match(mapped.message, /jaringan lain/i);
+  assert.match(mapped.message, /different Stellar network/i);
 });
 
 test("maps cross-registry replay (#12)", () => {
   const mapped = mapSorobanRecoveryError("HostError: Error(Contract, #12)");
   assert.equal(mapped.code, "REGISTRY_MISMATCH");
-  assert.match(mapped.message, /kontrak RecoveryRegistry lain/i);
+  assert.match(mapped.message, /different RecoveryRegistry contract/i);
 });
 
 test("maps account spoofing / mismatch (#9)", () => {
   const mapped = mapSorobanRecoveryError("HostError: Error(Contract, #9)");
   assert.equal(mapped.code, "ACCOUNT_MISMATCH");
-  assert.match(mapped.message, /alamat Stellar lain/i);
+  assert.match(mapped.message, /different Stellar account/i);
 });
 
 test("maps forged journal / wrong seed ZK proof failure (#2 and verifier #0)", () => {
@@ -55,7 +55,7 @@ test("maps CAP-87 ML-DSA-44 HostError Crypto trap (CLI and bare RPC)", () => {
   );
   assert.equal(mappedCli.code, "ML_DSA_SIGNATURE_INVALID");
   assert.equal(mappedCli.layer, "cap87_host");
-  assert.match(mappedCli.message, /Tanda tangan ML-DSA-44 atas challenge tidak valid/i);
+  assert.match(mappedCli.message, /ML-DSA-44 signature verification failed/i);
 
   const mappedRpc = mapSorobanRecoveryError("HostError: Error(Crypto, InvalidInput)");
   assert.equal(mappedRpc.code, "ML_DSA_SIGNATURE_INVALID");

@@ -35,51 +35,51 @@ interface AttackSpec {
 const ATTACK_SPECS: AttackSpec[] = [
   {
     id: "frontrun",
-    title: "Front-Running (Swap Pubkey ML-DSA)",
+    title: "Front-Running (Swap ML-DSA Public Key)",
     description:
-      "Penyerang mengganti kunci publik ML-DSA-44 di transaksi sambil mempertahankan journal & seal korban.",
+      "Attacker substitutes their own ML-DSA-44 public key in the transaction while keeping the victim's journal and seal.",
     expectedCode: "Error(Contract, #10) · ML_DSA_KEY_MISMATCH",
   },
   {
     id: "replay",
-    title: "Replay Attack (Nonce Usang / Berubah)",
+    title: "Replay Attack (Stale / Mismatched Nonce)",
     description:
-      "Mengirim ulang bundle dengan nonce yang tidak sesuai counter on-chain akun saat ini.",
+      "Resubmits a bundle carrying a nonce that does not match the account's current on-chain counter.",
     expectedCode: "Error(Contract, #13) · NONCE_MISMATCH",
   },
   {
     id: "wrong_account",
-    title: "Account / Seed Spoofing (Akun Lain)",
+    title: "Account / Seed Spoofing (Different Account)",
     description:
-      "Mengklaim alamat Ed25519 korban memakai proof journal yang diturunkan dari seed lain.",
+      "Attempts to claim a victim's Ed25519 address using a proof journal derived from a different seed.",
     expectedCode: "Error(Contract, #9) · ACCOUNT_MISMATCH",
   },
   {
     id: "wrong_network",
-    title: "Cross-Network Replay (Jaringan Lain)",
+    title: "Cross-Network Replay (Wrong Network)",
     description:
-      "Proof journal membawa network_id jaringan berbeda (mis. Mainnet dikirim ke Testnet).",
+      "Proof journal binds a different Stellar network_id (e.g., Mainnet proof replayed on Testnet).",
     expectedCode: "Error(Contract, #11) · NETWORK_MISMATCH",
   },
   {
     id: "wrong_registry",
-    title: "Cross-Registry Replay (Kontrak Lain)",
+    title: "Cross-Registry Replay (Wrong Contract)",
     description:
-      "Proof journal diikat ke alamat kontrak RecoveryRegistry berbeda dari kontrak v2 ini.",
+      "Proof journal is bound to a different RecoveryRegistry contract address than this v2 registry.",
     expectedCode: "Error(Contract, #12) · REGISTRY_MISMATCH",
   },
   {
     id: "corrupt_ml_dsa_sig",
-    title: "Tanda Tangan ML-DSA-44 Rusak (CAP-87)",
+    title: "Corrupted ML-DSA-44 Signature (CAP-87)",
     description:
-      "Journal & pubkey cocok, tetapi tanda tangan ML-DSA-44 atas challenge dimanipulasi 1 byte.",
+      "Journal and public key match, but the ML-DSA-44 signature over the 196-byte challenge is flipped by 1 byte.",
     expectedCode: "HostError(Crypto) · ML_DSA_SIGNATURE_INVALID",
   },
   {
     id: "tampered_seal",
-    title: "Seal Groth16 / Proof Dipalsukan",
+    title: "Forged Groth16 Seal / Tampered Proof",
     description:
-      "Lolos pre-check & CAP-87 ML-DSA, tetapi byte proof BN254 Groth16 diubah sehingga ditolak verifier.",
+      "Passes pre-checks and CAP-87 ML-DSA verification, but a byte in the BN254 Groth16 proof is altered and rejected by the verifier.",
     expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
   },
 ];
@@ -187,13 +187,13 @@ export default function App() {
     }
 
     const ok = window.confirm(
-      `Kirim transaksi register_recovery NYATA ke Stellar Testnet (kontrak v2 ${shortMiddle(
+      `Submit a REAL register_recovery transaction to Stellar Testnet (registry v2 ${shortMiddle(
         bundle.registry_address || REGISTRY_V2_CONTRACT,
         6,
         6
-      )})?\n\nAkun: ${bundle.stellar_g_address}\nNonce saat ini: ${bundle.nonce} -> akan naik menjadi ${
+      )})?\n\nAccount: ${bundle.stellar_g_address}\nCurrent nonce: ${bundle.nonce} -> will permanently increment to ${
         bundle.nonce + 1
-      } secara permanen di Testnet (menggunakan akun pembayar fee Testnet sementara dari Friendbot).`
+      } on Testnet (funded by an ephemeral Friendbot Testnet fee-payer).`
     );
     if (!ok) return;
 
@@ -264,7 +264,7 @@ export default function App() {
         ];
         for (const k of required) {
           if (!parsed[k]) {
-            throw new Error(`Field "${k}" tidak ditemukan di file bundle.`);
+            throw new Error(`Required field "${k}" is missing from the bundle file.`);
           }
         }
         setBundle(parsed);
@@ -274,7 +274,7 @@ export default function App() {
         setReplayDemoResult(null);
         setAttackResults({});
       } catch (err) {
-        setUploadError(err instanceof Error ? err.message : "File JSON bundle tidak valid.");
+        setUploadError(err instanceof Error ? err.message : "Invalid recovery bundle JSON file.");
       }
     };
     reader.readAsText(file);
@@ -327,18 +327,19 @@ export default function App() {
             <div className="eyebrow mono">POST-QUANTUM DORMANT ACCOUNT RECOVERY · REFERENCE DEMO</div>
             <h1>Wake dormant Stellar accounts, quantum-safe.</h1>
             <p className="hero-lead">
-              Saat <strong>Q-Day</strong> tiba, penyerang kuantum (algoritma Shor) dapat menurunkan{" "}
-              <strong>private scalar Ed25519</strong> dari public key akun Stellar yang lama dorman,
-              tetapi <strong>tidak bisa membalik SHA-512</strong> untuk menemukan{" "}
-              <strong>seed 32-byte</strong> aslinya. <strong>Dormouse</strong> membuktikan
-              kepemilikan seed dalam RISC Zero zkVM lalu mengikat kunci baru{" "}
-              <strong>ML-DSA-44 (FIPS 204 / CAP-87)</strong> di Soroban.
+              When <strong>Q-Day</strong> arrives, a quantum attacker running Shor&apos;s algorithm
+              can derive the <strong>Ed25519 private scalar</strong> from a dormant Stellar
+              account&apos;s public key, yet <strong>cannot invert SHA-512</strong> to recover the
+              original <strong>32-byte seed</strong>. <strong>Dormouse</strong> proves seed
+              ownership inside the RISC Zero zkVM and binds a fresh{" "}
+              <strong>ML-DSA-44 (FIPS 204 / CAP-87)</strong> key on Soroban.
             </p>
             <div className="callout callout-warn mono" style={{ marginBottom: 18 }}>
-              <strong>[HONESTY NOTICE]</strong> Binding ML-DSA-44 (CAP-87) &amp; bukti preimage
-              SHA-512 seed tahan kuantum, tetapi lapisan <strong>wrap Groth16 / BN254 TIDAK tahan kuantum</strong>{" "}
-              (rentan Shor). Stage 2 (PQ signer untuk akun klasik) belum live; kontrak ini adalah
-              implementasi acuan Recovery Registry.
+              <strong>[HONESTY NOTICE]</strong> The ML-DSA-44 (CAP-87) binding and SHA-512 seed
+              preimage proof are quantum-resistant, but the{" "}
+              <strong>Groth16 / BN254 wrapper is NOT quantum-safe</strong> (vulnerable to
+              Shor&apos;s algorithm). Stage 2 (PQ signers for classic accounts) is not live yet;
+              this contract is a reference Recovery Registry implementation.
             </div>
             <div className="btn-row">
               <button
@@ -532,11 +533,11 @@ export default function App() {
               </div>
 
               <p className="small muted" style={{ marginBottom: 14 }}>
-                <strong>Simulasi</strong> menjalankan{" "}
-                <span className="mono">simulateTransaction</span> nyata di node Soroban Testnet
-                tanpa mengubah state atau nonce (bisa diulang kapan saja).{" "}
-                <strong>Submit for real</strong> mengirim transaksi permanen ke Testnet dan
-                menaikkan nonce <span className="mono">0 → 1</span>.
+                <strong>Simulate</strong> runs a live{" "}
+                <span className="mono">simulateTransaction</span> against Stellar Testnet RPC
+                without changing state or nonce (repeatable anytime).{" "}
+                <strong>Submit for real</strong> broadcasts a permanent transaction to Testnet and
+                increments the nonce <span className="mono">0 → 1</span>.
               </p>
 
               <div className="btn-row" style={{ marginBottom: 16 }}>
@@ -665,9 +666,9 @@ export default function App() {
 
               {!simResult && !submitResult && !replayDemoResult && (
                 <div className="vault-box mono small muted">
-                  Klik <strong>Simulate on Testnet</strong> untuk memverifikasi proof Groth16 +
-                  tanda tangan ML-DSA-44 bundle demo langsung di node Soroban Testnet (tanpa
-                  mengubah nonce).
+                  Click <strong>Simulate on Testnet</strong> to verify the demo bundle&apos;s
+                  Groth16 proof and ML-DSA-44 signature directly against Stellar Testnet RPC
+                  (read-only, nonce unchanged).
                 </div>
               )}
             </div>
@@ -682,12 +683,12 @@ export default function App() {
           <div className="card">
             <div className="card-header">
               <div>
-                <h2>Uji Serangan Langsung ke Kontrak v2 (Read-Only Simulation)</h2>
+                <h2>Test Attacks Live Against Registry v2 (Read-Only Simulation)</h2>
                 <p className="small muted">
-                  Setiap tombol memutasi bundle aktif lalu mengirim{" "}
-                  <span className="mono">simulateTransaction</span> nyata ke{" "}
-                  <span className="mono">{shortMiddle(REGISTRY_V2_CONTRACT, 6, 6)}</span> dan
-                  memetakan error via <span className="mono">client/src/errors.ts</span>.
+                  Each button mutates the active bundle, runs a live{" "}
+                  <span className="mono">simulateTransaction</span> against{" "}
+                  <span className="mono">{shortMiddle(REGISTRY_V2_CONTRACT, 6, 6)}</span>, and maps
+                  the returned error via <span className="mono">client/src/errors.ts</span>.
                 </p>
               </div>
               <button
@@ -754,10 +755,10 @@ export default function App() {
           <div className="card">
             <div className="card-header">
               <div>
-                <h2>Verifikasi Tanda Tangan ML-DSA-44 Pasca-Recovery (CAP-87)</h2>
+                <h2>Verify Post-Recovery ML-DSA-44 Signature (CAP-87)</h2>
                 <p className="small muted">
-                  Setelah akun dorman terikat di registry, kontrak dapat memverifikasi tanda tangan
-                  ML-DSA-44 (2420 B) atas pesan aksi baru secara native via CAP-87.
+                  Once a dormant account is bound in the registry, the contract verifies new
+                  ML-DSA-44 (2,420 B) action signatures natively on-chain via CAP-87.
                 </p>
               </div>
               <div className="btn-row">
@@ -973,30 +974,30 @@ export default function App() {
           <div className="section-head mono">06 · Security Boundaries &amp; Honest Limitations</div>
           <ul className="limit-list">
             <li>
-              <strong>Lapisan wrap Groth16 / BN254 TIDAK tahan kuantum:</strong> Meskipun STARK
-              internal (FRI/Poseidon2) dan tanda tangan ML-DSA-44 (CAP-87) tahan kuantum, wrap
-              Groth16 di atas kurva BN254 tetap rentan terhadap algoritma Shor (penyerang kuantum
-              bisa memalsukan proof Groth16). Versi protokol produksi membutuhkan verifier STARK/FRI
-              atau ZK post-quantum native di Stellar Core / Soroban.
+              <strong>The Groth16 / BN254 wrapper is NOT quantum-safe:</strong> While the inner
+              STARK (FRI/Poseidon2) and ML-DSA-44 (CAP-87) signatures are quantum-resistant, the
+              outer Groth16 wrapper over BN254 remains vulnerable to Shor&apos;s algorithm (a
+              quantum adversary could forge a Groth16 proof). A production protocol version requires
+              a native STARK/FRI or post-quantum ZK verifier in Stellar Core / Soroban.
             </li>
             <li>
-              <strong>Stage 2 belum live — ini adalah implementasi acuan:</strong> Kontrak{" "}
-              <span className="mono">RecoveryRegistryContract</span> mencatat binding{" "}
-              <span className="mono">G → ML-DSA-44</span> dan menyediakan{" "}
-              <span className="mono">verify_bound_signature</span>, tetapi belum bisa menandatangani
-              atau mengambil alih transaksi akun klasik secara native sebelum Stage 2 (Q1 2027).
+              <strong>Stage 2 is not live yet — reference implementation:</strong>{" "}
+              <span className="mono">RecoveryRegistryContract</span> records{" "}
+              <span className="mono">G → ML-DSA-44</span> bindings and exposes{" "}
+              <span className="mono">verify_bound_signature</span>, but cannot natively sign or
+              take over classic Stellar account transactions until Stage 2 (Q1 2027).
             </li>
             <li>
-              <strong>Desain Nonce tanpa kedaluwarsa:</strong> Replay tertutup karena{" "}
-              <span className="mono">nonce</span> naik <span className="mono">0 → 1</span>; bundle
-              yang belum disubmit tetap valid sampai nonce naik, tetapi front-running tetap tertutup
-              karena <span className="mono">ml_dsa_pubkey_hash</span> terikat di proof &amp;
-              tanda tangan ML-DSA.
+              <strong>Monotonic nonce without expiry:</strong> Replay is prevented because{" "}
+              <span className="mono">nonce</span> increments <span className="mono">0 → 1</span>;
+              an unsubmitted bundle remains valid until the nonce advances, while front-running is
+              blocked because <span className="mono">ml_dsa_pubkey_hash</span> is bound inside both
+              the proof journal and the ML-DSA-44 signature.
             </li>
             <li>
-              <strong>Verifier belum diaudit:</strong>{" "}
-              <span className="mono">NethermindEth/stellar-risc0-verifier</span> berstatus{" "}
-              <em>not audited</em>; proyek ini hanya untuk demonstrasi di Stellar Testnet.
+              <strong>Unaudited verifier contract:</strong>{" "}
+              <span className="mono">NethermindEth/stellar-risc0-verifier</span> is explicitly{" "}
+              <em>not audited</em>; this project is strictly for Stellar Testnet demonstration.
             </li>
           </ul>
         </section>
