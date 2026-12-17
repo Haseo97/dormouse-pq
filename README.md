@@ -191,7 +191,8 @@ cargo test --offline
 # 2. TypeScript client error mapper
 node --test client/src/errors.test.ts
 
-# 3. Prover CLI SEP-5 & Mainnet safety guard tests
+# 3. Install CLI script dependencies, then run SEP-5 & Mainnet safety guard tests
+npm --prefix scripts install
 node --test scripts/prove-recovery.test.mjs
 
 # 4. Random @stellar/stellar-sdk keypair parity check
