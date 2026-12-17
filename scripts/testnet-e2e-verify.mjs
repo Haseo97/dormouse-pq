@@ -1,11 +1,15 @@
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { xdr } from "@stellar/stellar-sdk";
+import { mapSorobanRecoveryError } from "../client/src/errors.ts";
 
 const bundlePath = process.argv[2];
 const sourceAlias = process.argv[3] || "pq-spike";
+const simulateOnly = process.argv.includes("--simulate-only");
 if (!bundlePath) {
-  console.error("Usage: node scripts/testnet-e2e-verify.mjs <recovery-bundle.json> [source-alias]");
+  console.error(
+    "Usage: node scripts/testnet-e2e-verify.mjs <recovery-bundle.json> [source-alias] [--simulate-only]"
+  );
   process.exit(1);
 }
 
@@ -17,7 +21,10 @@ function invoke(args, { expectSuccess = true } = {}) {
     encoding: "utf8",
   });
   if (expectSuccess && res.status !== 0) {
-    throw new Error(`stellar invoke failed:\nSTDOUT: ${res.stdout}\nSTDERR: ${res.stderr}`);
+    const mapped = mapSorobanRecoveryError(res.stderr);
+    throw new Error(
+      `stellar invoke failed (${mapped.code}: ${mapped.message})\nSTDOUT: ${res.stdout}\nSTDERR: ${res.stderr}`
+    );
   }
   return res;
 }
@@ -30,11 +37,13 @@ async function inspectTx(hash) {
   });
   const d = await res.json();
   const env = xdr.TransactionEnvelope.fromXDR(d.result.envelopeXdr, "base64");
+  const txRes = xdr.TransactionResult.fromXDR(d.result.resultXdr, "base64");
   const soroban = env.v1().tx().ext().sorobanData();
   const r = soroban.resources();
   return {
     status: d.result.status,
     ledger: d.result.ledger,
+    feeChargedStroops: txRes.feeCharged().toString(),
     instructions: r.instructions(),
     diskReadBytes: r.diskReadBytes(),
     writeBytes: r.writeBytes(),
@@ -57,10 +66,13 @@ const onchainJournal = JSON.parse(chRes.stdout.trim());
 if (onchainJournal !== bundle.journal_hex) {
   throw new Error(`Journal mismatch!\nOn-chain: ${onchainJournal}\nBundle:   ${bundle.journal_hex}`);
 }
-console.log(`MATCH: on-chain 196-byte canonical journal == RISC Zero guest journal (${bundle.journal_hex.length / 2} bytes)`);
+console.log(
+  `MATCH: on-chain 196-byte canonical journal == RISC Zero guest journal (${bundle.journal_hex.length / 2} bytes)`
+);
 
 console.log(`\n=== 2. Live Testnet Attack Check (pre-bind): Front-running ML-DSA pubkey swap ===`);
-const swappedPk = (bundle.ml_dsa_pubkey_hex[0] === "a" ? "b" : "a") + bundle.ml_dsa_pubkey_hex.slice(1);
+const swappedPk =
+  (bundle.ml_dsa_pubkey_hex[0] === "a" ? "b" : "a") + bundle.ml_dsa_pubkey_hex.slice(1);
 const frRes = invoke(
   [
     "--id", registry,
@@ -72,14 +84,89 @@ const frRes = invoke(
     "--ed25519_pubkey", bundle.ed25519_pubkey_hex,
     "--ml_dsa_pubkey", swappedPk,
     "--ml_dsa_signature", bundle.ml_dsa_signature_hex,
+    "--journal", bundle.journal_hex,
     "--seal", bundle.seal_hex,
   ],
   { expectSuccess: false }
 );
 if (frRes.status === 0) throw new Error("Front-running attack should have failed!");
-console.log(`BLOCKED ON TESTNET (exit ${frRes.status}): ${frRes.stderr.trim().split("\n").slice(-2).join(" | ")}`);
+const frMapped = mapSorobanRecoveryError(frRes.stderr);
+console.log(`BLOCKED ON TESTNET: code=${frMapped.code} (#${frMapped.contractCode}) -> "${frMapped.message}"`);
 
-console.log(`\n=== 3. Live Testnet E2E: register_recovery (ML-DSA-44 challenge + RISC Zero Groth16) ===`);
+console.log(`\n=== 2b. Live Testnet Attack Check (pre-bind): Corrupt ML-DSA-44 signature ===`);
+const badSig =
+  (bundle.ml_dsa_signature_hex[0] === "a" ? "b" : "a") + bundle.ml_dsa_signature_hex.slice(1);
+const sigRes = invoke(
+  [
+    "--id", registry,
+    "--source", sourceAlias,
+    "--network", "testnet",
+    "--send=no",
+    "--",
+    "register_recovery",
+    "--ed25519_pubkey", bundle.ed25519_pubkey_hex,
+    "--ml_dsa_pubkey", bundle.ml_dsa_pubkey_hex,
+    "--ml_dsa_signature", badSig,
+    "--journal", bundle.journal_hex,
+    "--seal", bundle.seal_hex,
+  ],
+  { expectSuccess: false }
+);
+if (sigRes.status === 0) throw new Error("Corrupt ML-DSA signature should have failed!");
+const sigMapped = mapSorobanRecoveryError(sigRes.stderr);
+console.log(`BLOCKED ON TESTNET: code=${sigMapped.code} (layer=${sigMapped.layer}) -> "${sigMapped.message}"`);
+
+console.log(`\n=== 2c. Live Testnet Attack Check (pre-bind): Tampered Groth16 seal ===`);
+const badSeal =
+  bundle.seal_hex.slice(0, 8) +
+  (bundle.seal_hex[8] === "a" ? "b" : "a") +
+  bundle.seal_hex.slice(9);
+const sealRes = invoke(
+  [
+    "--id", registry,
+    "--source", sourceAlias,
+    "--network", "testnet",
+    "--send=no",
+    "--",
+    "register_recovery",
+    "--ed25519_pubkey", bundle.ed25519_pubkey_hex,
+    "--ml_dsa_pubkey", bundle.ml_dsa_pubkey_hex,
+    "--ml_dsa_signature", bundle.ml_dsa_signature_hex,
+    "--journal", bundle.journal_hex,
+    "--seal", badSeal,
+  ],
+  { expectSuccess: false }
+);
+if (sealRes.status === 0) throw new Error("Tampered seal should have failed!");
+const sealMapped = mapSorobanRecoveryError(sealRes.stderr);
+console.log(`BLOCKED ON TESTNET: code=${sealMapped.code} (#${sealMapped.contractCode}) -> "${sealMapped.message}"`);
+
+if (simulateOnly) {
+  console.log(`\n=== 3. Simulation-only check (keeps nonce=0 unspent for demo bundle!) ===`);
+  const simRes = invoke([
+    "--id", registry,
+    "--source", sourceAlias,
+    "--network", "testnet",
+    "--send=no",
+    "--",
+    "register_recovery",
+    "--ed25519_pubkey", bundle.ed25519_pubkey_hex,
+    "--ml_dsa_pubkey", bundle.ml_dsa_pubkey_hex,
+    "--ml_dsa_signature", bundle.ml_dsa_signature_hex,
+    "--journal", bundle.journal_hex,
+    "--seal", bundle.seal_hex,
+  ]);
+  const rec = JSON.parse(simRes.stdout.trim());
+  console.log(
+    `SIMULATION_SUCCESS (nonce=0 remains UNSPENT on-chain): G=${Buffer.from(
+      rec.stellar_g_address,
+      "hex"
+    ).toString("utf8")} nonce=${rec.nonce}`
+  );
+  process.exit(0);
+}
+
+console.log(`\n=== 3. Live Testnet E2E: register_recovery (pre-checks + ML-DSA-44 + RISC Zero Groth16) ===`);
 const regRes = invoke([
   "--id", registry,
   "--source", sourceAlias,
@@ -91,13 +178,12 @@ const regRes = invoke([
   "--ed25519_pubkey", bundle.ed25519_pubkey_hex,
   "--ml_dsa_pubkey", bundle.ml_dsa_pubkey_hex,
   "--ml_dsa_signature", bundle.ml_dsa_signature_hex,
+  "--journal", bundle.journal_hex,
   "--seal", bundle.seal_hex,
 ]);
 const txMatch = regRes.stderr.match(/Signing transaction:\s*([0-9a-f]{64})/i);
-const feeMatch = regRes.stderr.match(/│\s*Fee Charged:\s*(\d+)/i);
 const txHash = txMatch ? txMatch[1] : "unknown";
 console.log(`TX_HASH=${txHash}`);
-console.log(`FEE_CHARGED_STROOPS=${feeMatch ? feeMatch[1] : "unknown"}`);
 if (txHash !== "unknown") {
   const txMeta = await inspectTx(txHash);
   console.log("TX_METRICS=", JSON.stringify(txMeta));
@@ -125,7 +211,11 @@ const bindRes = invoke([
   "--ed25519_pubkey", bundle.ed25519_pubkey_hex,
 ]);
 const binding = JSON.parse(bindRes.stdout.trim());
-console.log(`STORED_BINDING: G=${Buffer.from(binding.stellar_g_address, "hex").toString("utf8")} nonce=${binding.nonce} ledger=${binding.bound_at_ledger} ml_dsa_pk_hash=${binding.ml_dsa_pubkey_hash}`);
+console.log(
+  `STORED_BINDING: G=${Buffer.from(binding.stellar_g_address, "hex").toString("utf8")} nonce=${
+    binding.nonce
+  } ledger=${binding.bound_at_ledger} ml_dsa_pk_hash=${binding.ml_dsa_pubkey_hash}`
+);
 
 console.log(`\n=== 5. Post-recovery PQ authentication: verify_bound_signature on live Testnet ===`);
 const postRes = invoke([
@@ -142,10 +232,10 @@ const postRes = invoke([
   "--context", bundle.post_action_ctx_hex,
 ]);
 const postTx = postRes.stderr.match(/Signing transaction:\s*([0-9a-f]{64})/i)?.[1] || "unknown";
-const postFee = postRes.stderr.match(/│\s*Fee Charged:\s*(\d+)/i)?.[1] || "unknown";
-console.log(`POST_ACTION_VERIFY=${postRes.stdout.trim()} TX_HASH=${postTx} FEE_CHARGED_STROOPS=${postFee}`);
+const postMeta = postTx !== "unknown" ? await inspectTx(postTx) : null;
+console.log(`POST_ACTION_VERIFY=${postRes.stdout.trim()} TX_HASH=${postTx} METRICS=${JSON.stringify(postMeta)}`);
 
-console.log(`\n=== 6. Live Testnet Attack Check (post-bind): Replay same proof ===`);
+console.log(`\n=== 6. Live Testnet Attack Check (post-bind): Replay same bundle ===`);
 const repRes = invoke(
   [
     "--id", registry,
@@ -157,10 +247,12 @@ const repRes = invoke(
     "--ed25519_pubkey", bundle.ed25519_pubkey_hex,
     "--ml_dsa_pubkey", bundle.ml_dsa_pubkey_hex,
     "--ml_dsa_signature", bundle.ml_dsa_signature_hex,
+    "--journal", bundle.journal_hex,
     "--seal", bundle.seal_hex,
   ],
   { expectSuccess: false }
 );
 if (repRes.status === 0) throw new Error("Replay attack should have failed!");
-console.log(`REPLAY BLOCKED ON TESTNET (exit ${repRes.status}): ${repRes.stderr.trim().split("\n").slice(-2).join(" | ")}`);
+const repMapped = mapSorobanRecoveryError(repRes.stderr);
+console.log(`REPLAY BLOCKED ON TESTNET: code=${repMapped.code} (#${repMapped.contractCode}) -> "${repMapped.message}"`);
 console.log(`\nALL LIVE TESTNET E2E + ATTACK CHECKS PASSED.`);

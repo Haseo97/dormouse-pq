@@ -3,24 +3,19 @@
 //! Post-Quantum Dormant Account Recovery Registry on Soroban (Protocol 30).
 //!
 //! Reference implementation for SDF's ZK proof-of-seed-ownership recovery flow:
-//! 1. The applicant proves possession of the NEW ML-DSA-44 keypair by signing
-//!    the exact 196-byte canonical recovery journal under FIPS 204 context
-//!    `b"stellar-pq-recovery-v1"`, verified natively on-chain via CAP-87
-//!    `env.crypto().ml_dsa_44_verify`.
-//! 2. The contract reconstructs the canonical 196-byte journal on-chain from:
-//!      - `version = 1`
-//!      - `ed25519_pubkey` (32 bytes)
-//!      - `stellar_g_address` (56-byte StrKey derived deterministically from `ed25519_pubkey`)
-//!      - `ml_dsa_pubkey_hash = SHA-256(ml_dsa_pubkey)`
-//!      - `network_id` (32-byte Stellar network passphrase hash configured at deploy)
-//!      - `registry_id = SHA-256(current_contract_address_strkey)`
-//!      - `nonce` (per-account anti-replay counter starting at 0)
-//! 3. The contract computes `journal_digest = SHA-256(journal_bytes)` and calls
-//!    the configured RISC Zero Groth16 verifier (`verify(seal, image_id, journal_digest)`).
-//!    Any mismatch (front-running ML-DSA pubkey swap, replay, cross-registry,
-//!    cross-network, wrong seed) changes `journal_digest` and fails verification.
-//! 4. On success, the binding `ed25519_pubkey -> ml_dsa_pubkey` is recorded in
-//!    persistent storage, `nonce` increments by 1, and a `RecoveryBound` event is emitted.
+//! 1. Cheap field-level pre-checks validate the caller's 196-byte claimed `journal`
+//!    against authoritative on-chain state BEFORE invoking host crypto or Groth16
+//!    verification, returning specific contract errors (`MalformedJournal`,
+//!    `UnsupportedJournalVersion`, `AccountMismatch`, `MlDsaKeyMismatch`,
+//!    `NetworkMismatch`, `RegistryMismatch`, `NonceMismatch`).
+//! 2. CAP-87 `env.crypto().ml_dsa_44_verify` verifies applicant possession of
+//!    `ml_dsa_pubkey` over the canonical 196-byte journal under FIPS 204 context
+//!    `b"stellar-pq-recovery-v1"` (~2M CPU insns).
+//! 3. Cross-contract call to Nethermind's `RiscZeroGroth16Verifier` checks the
+//!    RISC Zero Groth16 proof over `(seal, image_id, sha256(canonical_journal))`
+//!    (~34.3M CPU insns).
+//! 4. Persists `ed25519_pubkey -> ml_dsa_pubkey`, increments `nonce`, extends TTL,
+//!    and emits `RecoveryBound`.
 //!
 //! Security honesty note:
 //! - Inner RISC Zero STARK + CAP-87 ML-DSA-44 are post-quantum components.
@@ -55,9 +50,10 @@ pub trait RiscZeroVerifier {
 pub enum RegistryError {
     /// Contract was not properly initialized.
     NotInitialized = 1,
-    /// Provided Groth16 seal failed RISC Zero verification.
+    /// Provided Groth16 seal failed RISC Zero verification (wrong seed, tampered seal,
+    /// wrong image_id, or forged journal not matching the ZK proof).
     InvalidZkProof = 2,
-    /// Provided Stellar G-address string is malformed or has a bad CRC16 checksum.
+    /// Provided Stellar G-address bytes are malformed or do not match `ed25519_pubkey`.
     InvalidStellarAddress = 3,
     /// Account has no ML-DSA-44 recovery binding registered yet.
     NotBound = 4,
@@ -65,6 +61,21 @@ pub enum RegistryError {
     NonceOverflow = 5,
     /// Empty Groth16 seal.
     EmptySeal = 6,
+    /// Claimed journal is not the required 196-byte canonical format.
+    MalformedJournal = 7,
+    /// Claimed journal version does not match `JOURNAL_VERSION` (1).
+    UnsupportedJournalVersion = 8,
+    /// Claimed journal `ed25519_pubkey` does not match the target account argument.
+    AccountMismatch = 9,
+    /// Claimed journal `ml_dsa_pubkey_hash` does not match `SHA-256(ml_dsa_pubkey)`.
+    MlDsaKeyMismatch = 10,
+    /// Claimed journal `network_id` does not match this registry's Stellar network.
+    NetworkMismatch = 11,
+    /// Claimed journal `registry_id` does not match this contract's address hash.
+    RegistryMismatch = 12,
+    /// Claimed journal `nonce` does not match the account's current on-chain nonce
+    /// (e.g. bundle was already consumed / replayed).
+    NonceMismatch = 13,
 }
 
 #[contracttype]
@@ -185,7 +196,8 @@ impl RecoveryRegistryContract {
         stellar_g_address: BytesN<56>,
     ) -> Result<Option<RecoveryRecord>, RegistryError> {
         let g_arr = stellar_g_address.to_array();
-        let g_str = core::str::from_utf8(&g_arr).map_err(|_| RegistryError::InvalidStellarAddress)?;
+        let g_str =
+            core::str::from_utf8(&g_arr).map_err(|_| RegistryError::InvalidStellarAddress)?;
         let raw_pk =
             decode_stellar_g_address(g_str).map_err(|_| RegistryError::InvalidStellarAddress)?;
         let pk = BytesN::from_array(&env, &raw_pk);
@@ -207,16 +219,20 @@ impl RecoveryRegistryContract {
         Ok(journal_bytes)
     }
 
-    /// Verifies both:
+    /// Verifies:
+    ///   0. Cheap field-level pre-checks comparing caller's `journal` (196 bytes) against
+    ///      authoritative on-chain `(version, ed25519_pubkey, G-address, sha256(ml_dsa_pubkey),
+    ///      network_id, registry_id, nonce)` to surface specific errors before host crypto.
     ///   1. CAP-87 ML-DSA-44 proof-of-possession signature over the canonical 196-byte journal
-    ///      (context `b"stellar-pq-recovery-v1"`), and
-    ///   2. RISC Zero Groth16 proof of Ed25519 seed ownership via the configured verifier,
-    /// then binds `ed25519_pubkey -> ml_dsa_pubkey` and increments the anti-replay nonce.
+    ///      (context `b"stellar-pq-recovery-v1"`).
+    ///   2. RISC Zero Groth16 proof of Ed25519 seed ownership via the configured verifier.
+    /// Then binds `ed25519_pubkey -> ml_dsa_pubkey` and increments the anti-replay nonce.
     pub fn register_recovery(
         env: Env,
         ed25519_pubkey: BytesN<32>,
         ml_dsa_pubkey: BytesN<1312>,
         ml_dsa_signature: BytesN<2420>,
+        journal: Bytes,
         seal: Bytes,
     ) -> Result<RecoveryRecord, RegistryError> {
         if seal.is_empty() {
@@ -227,22 +243,35 @@ impl RecoveryRegistryContract {
         let nonce = Self::get_nonce(env.clone(), ed25519_pubkey.clone());
         let next_nonce = nonce.checked_add(1).ok_or(RegistryError::NonceOverflow)?;
 
-        let (journal_bytes, stellar_g_address, ml_dsa_pubkey_hash) =
+        let (canonical_journal, stellar_g_address, ml_dsa_pubkey_hash) =
             build_canonical_journal(&env, &config, &ed25519_pubkey, &ml_dsa_pubkey, nonce);
 
+        // Step 0 (cheap pre-checks, ~50k insns): validate every field of `journal` against
+        // authoritative on-chain values so common mistakes/replays/front-runs return specific
+        // typed RegistryError codes instead of opaque host crypto traps.
+        validate_claimed_journal(
+            &journal,
+            &ed25519_pubkey.to_array(),
+            &stellar_g_address.to_array(),
+            &ml_dsa_pubkey_hash.to_array(),
+            &config.network_id.to_array(),
+            &config.registry_id.to_array(),
+            nonce,
+        )?;
+
         // Step 1 (fail-fast, ~2M CPU insns): verify applicant controls `ml_dsa_pubkey`
-        // by checking their FIPS 204 ML-DSA-44 signature over the exact 196-byte journal.
+        // by checking their FIPS 204 ML-DSA-44 signature over the canonical 196-byte journal.
         // Traps inside the Soroban host with Error(Crypto, InvalidInput) on invalid signature.
         let context = Bytes::from_slice(&env, ML_DSA_44_CONTEXT);
         env.crypto().ml_dsa_44_verify(
             &ml_dsa_pubkey,
-            &journal_bytes,
+            &canonical_journal,
             &ml_dsa_signature,
             &context,
         );
 
         // Step 2 (~34.3M CPU insns): verify RISC Zero Groth16 proof of seed ownership.
-        let journal_digest: BytesN<32> = env.crypto().sha256(&journal_bytes).into();
+        let journal_digest: BytesN<32> = env.crypto().sha256(&canonical_journal).into();
         let verifier = RiscZeroVerifierClient::new(&env, &config.verifier);
         match verifier.try_verify(&seal, &config.image_id, &journal_digest) {
             Ok(Ok(())) => {}
@@ -304,7 +333,8 @@ impl RecoveryRegistryContract {
         signature: BytesN<2420>,
         context: Bytes,
     ) -> Result<bool, RegistryError> {
-        let record = Self::get_binding(env.clone(), ed25519_pubkey).ok_or(RegistryError::NotBound)?;
+        let record =
+            Self::get_binding(env.clone(), ed25519_pubkey).ok_or(RegistryError::NotBound)?;
         env.crypto()
             .ml_dsa_44_verify(&record.ml_dsa_pubkey, &message, &signature, &context);
         Ok(true)
@@ -314,6 +344,45 @@ impl RecoveryRegistryContract {
 fn compute_registry_id(env: &Env) -> BytesN<32> {
     let addr_bytes = env.current_contract_address().to_string().to_bytes();
     env.crypto().sha256(&addr_bytes).into()
+}
+
+fn validate_claimed_journal(
+    claimed: &Bytes,
+    expected_pubkey: &[u8; 32],
+    expected_g_address: &[u8; 56],
+    expected_ml_dsa_hash: &[u8; 32],
+    expected_network_id: &[u8; 32],
+    expected_registry_id: &[u8; 32],
+    expected_nonce: u64,
+) -> Result<(), RegistryError> {
+    if claimed.len() as usize != JOURNAL_LEN {
+        return Err(RegistryError::MalformedJournal);
+    }
+    let mut buf = [0u8; JOURNAL_LEN];
+    claimed.copy_into_slice(&mut buf);
+
+    if buf[0..4] != JOURNAL_VERSION.to_be_bytes() {
+        return Err(RegistryError::UnsupportedJournalVersion);
+    }
+    if &buf[4..36] != expected_pubkey {
+        return Err(RegistryError::AccountMismatch);
+    }
+    if &buf[36..92] != expected_g_address {
+        return Err(RegistryError::InvalidStellarAddress);
+    }
+    if &buf[92..124] != expected_ml_dsa_hash {
+        return Err(RegistryError::MlDsaKeyMismatch);
+    }
+    if &buf[124..156] != expected_network_id {
+        return Err(RegistryError::NetworkMismatch);
+    }
+    if &buf[156..188] != expected_registry_id {
+        return Err(RegistryError::RegistryMismatch);
+    }
+    if buf[188..196] != expected_nonce.to_be_bytes() {
+        return Err(RegistryError::NonceMismatch);
+    }
+    Ok(())
 }
 
 fn build_canonical_journal(

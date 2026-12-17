@@ -1,8 +1,6 @@
 extern crate std;
 
-use crate::{
-    RecoveryRegistryContract, RecoveryRegistryContractClient, RegistryError,
-};
+use crate::{RecoveryRegistryContract, RecoveryRegistryContractClient, RegistryError};
 use fips204::ml_dsa_44;
 use fips204::traits::{KeyGen, SerDes, Signer};
 use pq_recovery_core::{
@@ -30,9 +28,6 @@ pub enum TestVerifierError {
 /// `NethermindEth/stellar-risc0-verifier`: a valid test seal is the 64-byte
 /// commitment `(image_id || journal_digest)`. Any deviation in `image_id` or
 /// `journal_digest` fails verification with `InvalidProof`.
-///
-/// Real Groth16 pairing verification is executed separately on live Stellar
-/// Testnet against `CAE74CV54FAAL5HQE3IN3WL4CSJ74KTJLDXZMQAOMBWMZB3PQSK3CFRM`.
 #[contract]
 pub struct StrictBindingTestVerifier;
 
@@ -138,7 +133,14 @@ fn test_compute_challenge_matches_pq_recovery_core_exact_bytes() {
     let reg_str = address_str(&registry_addr);
 
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art = build_artifacts(seed, [0x11u8; 32], TESTNET_PASSPHRASE, &reg_str, 0, ML_DSA_44_CONTEXT);
+    let art = build_artifacts(
+        seed,
+        [0x11u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
 
     let cfg = client.get_config();
     assert_eq!(cfg.registry_id.to_array(), stellar_registry_id(&reg_str));
@@ -161,8 +163,16 @@ fn test_happy_path_bind_and_verify_bound_signature() {
     let reg_str = address_str(&registry_addr);
 
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art = build_artifacts(seed, [0x22u8; 32], TESTNET_PASSPHRASE, &reg_str, 0, ML_DSA_44_CONTEXT);
+    let art = build_artifacts(
+        seed,
+        [0x22u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
     let seal = make_test_seal(&env, &PINNED_IMAGE_ID, &art.journal_digest);
+    let journal = Bytes::from_slice(&env, &art.journal_bytes);
 
     let pk = BytesN::from_array(&env, &art.ed25519_pubkey);
     assert_eq!(client.get_nonce(&pk), 0);
@@ -173,6 +183,7 @@ fn test_happy_path_bind_and_verify_bound_signature() {
         &pk,
         &BytesN::from_array(&env, &art.ml_dsa_pk),
         &BytesN::from_array(&env, &art.ml_dsa_sig),
+        &journal,
         &seal,
     );
 
@@ -185,7 +196,6 @@ fn test_happy_path_bind_and_verify_bound_signature() {
     let g_bytes = BytesN::from_array(&env, VICTIM_G.as_bytes().try_into().unwrap());
     assert_eq!(client.get_binding_by_g(&g_bytes), Some(record));
 
-    // Post-recovery authentication: sign an arbitrary action with the bound ML-DSA-44 key
     let action_msg = b"authorize-transfer:100XLM:to=GABC";
     let action_ctx = b"stellar-pq-action-v1";
     let action_sig = art
@@ -202,7 +212,128 @@ fn test_happy_path_bind_and_verify_bound_signature() {
 }
 
 #[test]
-fn test_attack_front_running_ml_dsa_key_substitution_rejected() {
+fn test_precheck_specific_errors_for_mismatched_bundles() {
+    let env = Env::default();
+    let (registry_addr, client) = deploy_registry(&env, TESTNET_PASSPHRASE);
+    let reg_str = address_str(&registry_addr);
+
+    let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
+    let art = build_artifacts(
+        seed,
+        [0x31u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
+    let seal = make_test_seal(&env, &PINNED_IMAGE_ID, &art.journal_digest);
+    let pk = BytesN::from_array(&env, &art.ed25519_pubkey);
+    let ml_pk = BytesN::from_array(&env, &art.ml_dsa_pk);
+    let ml_sig = BytesN::from_array(&env, &art.ml_dsa_sig);
+
+    // 1. Malformed journal length -> MalformedJournal (#7)
+    let res = client.try_register_recovery(
+        &pk,
+        &ml_pk,
+        &ml_sig,
+        &Bytes::from_slice(&env, &[0u8; 10]),
+        &seal,
+    );
+    assert_eq!(res, Err(Ok(RegistryError::MalformedJournal)));
+
+    // 2. Unsupported journal version -> UnsupportedJournalVersion (#8)
+    let mut bad_ver = art.journal_bytes;
+    bad_ver[3] = 99;
+    let res = client.try_register_recovery(
+        &pk,
+        &ml_pk,
+        &ml_sig,
+        &Bytes::from_slice(&env, &bad_ver),
+        &seal,
+    );
+    assert_eq!(res, Err(Ok(RegistryError::UnsupportedJournalVersion)));
+
+    // 3. Account mismatch (claiming victim pubkey with attacker journal) -> AccountMismatch (#9)
+    let mut bad_acct = art.journal_bytes;
+    bad_acct[4] ^= 0x01;
+    let res = client.try_register_recovery(
+        &pk,
+        &ml_pk,
+        &ml_sig,
+        &Bytes::from_slice(&env, &bad_acct),
+        &seal,
+    );
+    assert_eq!(res, Err(Ok(RegistryError::AccountMismatch)));
+
+    // 4. Naive front-running ML-DSA pubkey swap with original journal -> MlDsaKeyMismatch (#10)
+    let mut swapped_ml_pk = art.ml_dsa_pk;
+    swapped_ml_pk[0] ^= 0xFF;
+    let res = client.try_register_recovery(
+        &pk,
+        &BytesN::from_array(&env, &swapped_ml_pk),
+        &ml_sig,
+        &Bytes::from_slice(&env, &art.journal_bytes),
+        &seal,
+    );
+    assert_eq!(res, Err(Ok(RegistryError::MlDsaKeyMismatch)));
+
+    // 5. Cross-network bundle submitted as-is -> NetworkMismatch (#11)
+    let art_mainnet = build_artifacts(
+        seed,
+        [0x31u8; 32],
+        MAINNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
+    let res = client.try_register_recovery(
+        &pk,
+        &ml_pk,
+        &BytesN::from_array(&env, &art_mainnet.ml_dsa_sig),
+        &Bytes::from_slice(&env, &art_mainnet.journal_bytes),
+        &seal,
+    );
+    assert_eq!(res, Err(Ok(RegistryError::NetworkMismatch)));
+
+    // 6. Cross-registry bundle submitted as-is -> RegistryMismatch (#12)
+    let (other_reg, _) = deploy_registry(&env, TESTNET_PASSPHRASE);
+    let art_other = build_artifacts(
+        seed,
+        [0x31u8; 32],
+        TESTNET_PASSPHRASE,
+        &address_str(&other_reg),
+        0,
+        ML_DSA_44_CONTEXT,
+    );
+    let res = client.try_register_recovery(
+        &pk,
+        &ml_pk,
+        &BytesN::from_array(&env, &art_other.ml_dsa_sig),
+        &Bytes::from_slice(&env, &art_other.journal_bytes),
+        &seal,
+    );
+    assert_eq!(res, Err(Ok(RegistryError::RegistryMismatch)));
+
+    // 7. Replayed bundle after nonce advances -> NonceMismatch (#13)
+    client.register_recovery(
+        &pk,
+        &ml_pk,
+        &ml_sig,
+        &Bytes::from_slice(&env, &art.journal_bytes),
+        &seal,
+    );
+    let res = client.try_register_recovery(
+        &pk,
+        &ml_pk,
+        &ml_sig,
+        &Bytes::from_slice(&env, &art.journal_bytes),
+        &seal,
+    );
+    assert_eq!(res, Err(Ok(RegistryError::NonceMismatch)));
+}
+
+#[test]
+fn test_attack_front_running_with_forged_journal_and_valid_ml_dsa_sig_rejected_by_zk() {
     let env = Env::default();
     let (registry_addr, client) = deploy_registry(&env, TESTNET_PASSPHRASE);
     let reg_str = address_str(&registry_addr);
@@ -219,9 +350,9 @@ fn test_attack_front_running_ml_dsa_key_substitution_rejected() {
     );
     let victim_seal = make_test_seal(&env, &PINNED_IMAGE_ID, &victim.journal_digest);
 
-    // Front-runner sees victim's tx in mempool, substitutes their own ML-DSA-44 key,
-    // and produces a valid ML-DSA-44 signature over the attacker-targeted challenge,
-    // while reusing victim's Groth16 seal.
+    // Sophisticated front-runner builds a matching journal for their own ML-DSA-44 key
+    // (passing Step 0 pre-checks) AND signs it with their own ML-DSA-44 key (passing Step 1),
+    // while reusing victim's Groth16 seal -> Step 2 ZK verifier MUST reject!
     let (atk_pk, atk_sk) = ml_dsa_44::KG::keygen_from_seed(&[0x44u8; 32]);
     let atk_pk_bytes = atk_pk.into_bytes();
     let atk_challenge = client.compute_challenge(
@@ -234,11 +365,11 @@ fn test_attack_front_running_ml_dsa_key_substitution_rejected() {
         .try_sign_with_seed(&[0x05u8; 32], &atk_challenge_arr, ML_DSA_44_CONTEXT)
         .unwrap();
 
-    // ML-DSA-44 signature passes, but Groth16 journal_digest mismatches victim's seal!
     let res = client.try_register_recovery(
         &BytesN::from_array(&env, &victim.ed25519_pubkey),
         &BytesN::from_array(&env, &atk_pk_bytes),
         &BytesN::from_array(&env, &atk_sig),
+        &atk_challenge,
         &victim_seal,
     );
     assert_eq!(res, Err(Ok(RegistryError::InvalidZkProof)));
@@ -249,26 +380,33 @@ fn test_attack_front_running_ml_dsa_key_substitution_rejected() {
 }
 
 #[test]
-fn test_attack_replay_same_proof_rejected() {
+fn test_attack_replay_with_forged_nonce1_journal_rejected_by_zk() {
     let env = Env::default();
     let (registry_addr, client) = deploy_registry(&env, TESTNET_PASSPHRASE);
     let reg_str = address_str(&registry_addr);
 
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art = build_artifacts(seed, [0x55u8; 32], TESTNET_PASSPHRASE, &reg_str, 0, ML_DSA_44_CONTEXT);
+    let art = build_artifacts(
+        seed,
+        [0x55u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
     let seal = make_test_seal(&env, &PINNED_IMAGE_ID, &art.journal_digest);
     let pk = BytesN::from_array(&env, &art.ed25519_pubkey);
 
-    // First submission succeeds (consumes nonce 0 -> nonce becomes 1)
     client.register_recovery(
         &pk,
         &BytesN::from_array(&env, &art.ml_dsa_pk),
         &BytesN::from_array(&env, &art.ml_dsa_sig),
+        &Bytes::from_slice(&env, &art.journal_bytes),
         &seal,
     );
     assert_eq!(client.get_nonce(&pk), 1);
 
-    // Replay attempt with fresh ML-DSA signature for nonce=1 but replayed nonce=0 ZK seal
+    // Even if attacker crafts a nonce=1 journal + fresh ML-DSA sig, replayed nonce=0 seal fails ZK!
     let nonce1_challenge =
         client.compute_challenge(&pk, &BytesN::from_array(&env, &art.ml_dsa_pk));
     let mut nonce1_arr = [0u8; 196];
@@ -282,6 +420,7 @@ fn test_attack_replay_same_proof_rejected() {
         &pk,
         &BytesN::from_array(&env, &art.ml_dsa_pk),
         &BytesN::from_array(&env, &nonce1_sig),
+        &nonce1_challenge,
         &seal,
     );
     assert_eq!(res, Err(Ok(RegistryError::InvalidZkProof)));
@@ -289,7 +428,7 @@ fn test_attack_replay_same_proof_rejected() {
 }
 
 #[test]
-fn test_attack_cross_registry_replay_rejected() {
+fn test_attack_cross_registry_replay_with_forged_journal_rejected_by_zk() {
     let env = Env::default();
     let (registry_a, _client_a) = deploy_registry(&env, TESTNET_PASSPHRASE);
     let (registry_b, client_b) = deploy_registry(&env, TESTNET_PASSPHRASE);
@@ -297,12 +436,17 @@ fn test_attack_cross_registry_replay_rejected() {
     let reg_b_str = address_str(&registry_b);
     assert_ne!(reg_a_str, reg_b_str);
 
-    // Proof generated for Registry A
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art_a = build_artifacts(seed, [0x66u8; 32], TESTNET_PASSPHRASE, &reg_a_str, 0, ML_DSA_44_CONTEXT);
+    let art_a = build_artifacts(
+        seed,
+        [0x66u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_a_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
     let seal_a = make_test_seal(&env, &PINNED_IMAGE_ID, &art_a.journal_digest);
 
-    // Attacker tries to submit Registry A's proof to Registry B (even with valid B challenge sig)
     let pk = BytesN::from_array(&env, &art_a.ed25519_pubkey);
     let challenge_b = client_b.compute_challenge(&pk, &BytesN::from_array(&env, &art_a.ml_dsa_pk));
     let mut challenge_b_arr = [0u8; 196];
@@ -316,24 +460,29 @@ fn test_attack_cross_registry_replay_rejected() {
         &pk,
         &BytesN::from_array(&env, &art_a.ml_dsa_pk),
         &BytesN::from_array(&env, &sig_b),
+        &challenge_b,
         &seal_a,
     );
     assert_eq!(res, Err(Ok(RegistryError::InvalidZkProof)));
 }
 
 #[test]
-fn test_attack_cross_network_replay_rejected() {
+fn test_attack_cross_network_replay_with_forged_journal_rejected_by_zk() {
     let env = Env::default();
     let (mainnet_reg, mainnet_client) = deploy_registry(&env, MAINNET_PASSPHRASE);
     let reg_str = address_str(&mainnet_reg);
 
-    // Proof generated with TESTNET network_id
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art_testnet =
-        build_artifacts(seed, [0x77u8; 32], TESTNET_PASSPHRASE, &reg_str, 0, ML_DSA_44_CONTEXT);
+    let art_testnet = build_artifacts(
+        seed,
+        [0x77u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
     let seal_testnet = make_test_seal(&env, &PINNED_IMAGE_ID, &art_testnet.journal_digest);
 
-    // Submitted to MAINNET registry
     let pk = BytesN::from_array(&env, &art_testnet.ed25519_pubkey);
     let mainnet_challenge =
         mainnet_client.compute_challenge(&pk, &BytesN::from_array(&env, &art_testnet.ml_dsa_pk));
@@ -348,6 +497,7 @@ fn test_attack_cross_network_replay_rejected() {
         &pk,
         &BytesN::from_array(&env, &art_testnet.ml_dsa_pk),
         &BytesN::from_array(&env, &mainnet_sig),
+        &mainnet_challenge,
         &seal_testnet,
     );
     assert_eq!(res, Err(Ok(RegistryError::InvalidZkProof)));
@@ -359,7 +509,6 @@ fn test_attack_wrong_seed_account_spoofing_rejected() {
     let (registry_addr, client) = deploy_registry(&env, TESTNET_PASSPHRASE);
     let reg_str = address_str(&registry_addr);
 
-    // Attacker proves their OWN seed, then tries to claim victim's Ed25519 pubkey
     let victim_seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
     let victim_pk = pq_recovery_core::derive_ed25519_pubkey_from_seed(&victim_seed);
     let attacker = build_artifacts(
@@ -388,6 +537,7 @@ fn test_attack_wrong_seed_account_spoofing_rejected() {
         &victim_pk_bn,
         &BytesN::from_array(&env, &attacker.ml_dsa_pk),
         &BytesN::from_array(&env, &sig),
+        &challenge,
         &attacker_seal,
     );
     assert_eq!(res, Err(Ok(RegistryError::InvalidZkProof)));
@@ -401,10 +551,16 @@ fn test_attack_rogue_ml_dsa_key_invalid_signature_traps() {
     let reg_str = address_str(&registry_addr);
 
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art = build_artifacts(seed, [0xAAu8; 32], TESTNET_PASSPHRASE, &reg_str, 0, ML_DSA_44_CONTEXT);
+    let art = build_artifacts(
+        seed,
+        [0xAAu8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
     let seal = make_test_seal(&env, &PINNED_IMAGE_ID, &art.journal_digest);
 
-    // Corrupt signature -> must trap inside CAP-87 ml_dsa_44_verify
     let mut bad_sig = art.ml_dsa_sig;
     bad_sig[0] ^= 0xFF;
 
@@ -412,6 +568,7 @@ fn test_attack_rogue_ml_dsa_key_invalid_signature_traps() {
         &BytesN::from_array(&env, &art.ed25519_pubkey),
         &BytesN::from_array(&env, &art.ml_dsa_pk),
         &BytesN::from_array(&env, &bad_sig),
+        &Bytes::from_slice(&env, &art.journal_bytes),
         &seal,
     );
 }
@@ -424,13 +581,21 @@ fn test_attack_wrong_ml_dsa_context_traps() {
     let reg_str = address_str(&registry_addr);
 
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art = build_artifacts(seed, [0xBBu8; 32], TESTNET_PASSPHRASE, &reg_str, 0, b"wrong-context");
+    let art = build_artifacts(
+        seed,
+        [0xBBu8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        b"wrong-context",
+    );
     let seal = make_test_seal(&env, &PINNED_IMAGE_ID, &art.journal_digest);
 
     client.register_recovery(
         &BytesN::from_array(&env, &art.ed25519_pubkey),
         &BytesN::from_array(&env, &art.ml_dsa_pk),
         &BytesN::from_array(&env, &art.ml_dsa_sig),
+        &Bytes::from_slice(&env, &art.journal_bytes),
         &seal,
     );
 }
@@ -442,25 +607,33 @@ fn test_attack_empty_seal_and_wrong_image_id_rejected() {
     let reg_str = address_str(&registry_addr);
 
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
-    let art = build_artifacts(seed, [0xCCu8; 32], TESTNET_PASSPHRASE, &reg_str, 0, ML_DSA_44_CONTEXT);
+    let art = build_artifacts(
+        seed,
+        [0xCCu8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
     let pk = BytesN::from_array(&env, &art.ed25519_pubkey);
+    let journal = Bytes::from_slice(&env, &art.journal_bytes);
 
-    // Empty seal -> EmptySeal
     let res_empty = client.try_register_recovery(
         &pk,
         &BytesN::from_array(&env, &art.ml_dsa_pk),
         &BytesN::from_array(&env, &art.ml_dsa_sig),
+        &journal,
         &Bytes::new(&env),
     );
     assert_eq!(res_empty, Err(Ok(RegistryError::EmptySeal)));
 
-    // Wrong image_id committed in seal -> InvalidZkProof
     let wrong_image_id = [0x01u8; 32];
     let bad_seal = make_test_seal(&env, &wrong_image_id, &art.journal_digest);
     let res_img = client.try_register_recovery(
         &pk,
         &BytesN::from_array(&env, &art.ml_dsa_pk),
         &BytesN::from_array(&env, &art.ml_dsa_sig),
+        &journal,
         &bad_seal,
     );
     assert_eq!(res_img, Err(Ok(RegistryError::InvalidZkProof)));
@@ -473,25 +646,39 @@ fn test_legitimate_key_rotation_with_nonce_1() {
     let reg_str = address_str(&registry_addr);
     let seed = decode_stellar_secret_seed(VICTIM_SECRET).unwrap();
 
-    // Initial bind (nonce 0)
-    let art0 = build_artifacts(seed, [0xD1u8; 32], TESTNET_PASSPHRASE, &reg_str, 0, ML_DSA_44_CONTEXT);
+    let art0 = build_artifacts(
+        seed,
+        [0xD1u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        0,
+        ML_DSA_44_CONTEXT,
+    );
     let seal0 = make_test_seal(&env, &PINNED_IMAGE_ID, &art0.journal_digest);
     let pk = BytesN::from_array(&env, &art0.ed25519_pubkey);
     client.register_recovery(
         &pk,
         &BytesN::from_array(&env, &art0.ml_dsa_pk),
         &BytesN::from_array(&env, &art0.ml_dsa_sig),
+        &Bytes::from_slice(&env, &art0.journal_bytes),
         &seal0,
     );
     assert_eq!(client.get_nonce(&pk), 1);
 
-    // Rotation to a fresh ML-DSA-44 keypair (nonce 1)
-    let art1 = build_artifacts(seed, [0xD2u8; 32], TESTNET_PASSPHRASE, &reg_str, 1, ML_DSA_44_CONTEXT);
+    let art1 = build_artifacts(
+        seed,
+        [0xD2u8; 32],
+        TESTNET_PASSPHRASE,
+        &reg_str,
+        1,
+        ML_DSA_44_CONTEXT,
+    );
     let seal1 = make_test_seal(&env, &PINNED_IMAGE_ID, &art1.journal_digest);
     let rec1 = client.register_recovery(
         &pk,
         &BytesN::from_array(&env, &art1.ml_dsa_pk),
         &BytesN::from_array(&env, &art1.ml_dsa_sig),
+        &Bytes::from_slice(&env, &art1.journal_bytes),
         &seal1,
     );
     assert_eq!(rec1.nonce, 1);
@@ -499,10 +686,12 @@ fn test_legitimate_key_rotation_with_nonce_1() {
     assert_eq!(client.get_total_bindings(), 2);
     assert_eq!(rec1.ml_dsa_pubkey.to_array(), art1.ml_dsa_pk);
 
-    // New ML-DSA key verifies cleanly
     let msg = b"rotated-key-action";
     let ctx = b"stellar-pq-action-v1";
-    let sig1 = art1.ml_dsa_sk.try_sign_with_seed(&[0x01u8; 32], msg, ctx).unwrap();
+    let sig1 = art1
+        .ml_dsa_sk
+        .try_sign_with_seed(&[0x01u8; 32], msg, ctx)
+        .unwrap();
     assert!(client.verify_bound_signature(
         &pk,
         &Bytes::from_slice(&env, msg),

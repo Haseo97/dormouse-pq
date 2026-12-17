@@ -2,6 +2,10 @@
   "name": "stellar-pq-recovery-scripts",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test prove-recovery.test.mjs",
+    "parity": "node verify-stellar-sdk-parity.mjs"
+  },
   "dependencies": {
     "@stellar/stellar-sdk": "^14.0.0"
   }
