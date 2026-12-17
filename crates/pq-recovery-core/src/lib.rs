@@ -6,22 +6,33 @@
 //! Security property proven inside the zkVM guest:
 //!   `pubkey == Ed25519_basepoint * clamp(SHA-512(seed)[0..32])`
 //!
-//! A quantum adversary with Shor's algorithm can recover the Ed25519 private
-//! scalar `clamp(SHA-512(seed)[0..32])` from an on-chain public key, but
-//! cannot invert SHA-512 (Grover offers only a quadratic speedup, leaving
-//! 256-bit preimage resistance for SHA-512). Proving knowledge of `seed`
-//! therefore distinguishes the legitimate owner from a scalar-recovering
-//! quantum attacker.
+//! With `default-features = false`, this crate compiles with zero external
+//! dependencies so Soroban smart contracts (`wasm32v1-none`) share the exact
+//! same StrKey codec, FIPS 204 context constant, and 196-byte canonical
+//! journal layout as the RISC Zero guest and off-chain prover CLI.
 
+#[cfg(feature = "prover")]
 use curve25519_dalek::EdwardsPoint;
+#[cfg(feature = "prover")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "prover")]
 use serde_big_array::BigArray;
+#[cfg(feature = "prover")]
 use sha2::{Digest, Sha256, Sha512};
 
 /// Stellar StrKey version byte for Ed25519 public key (`G...`): 6 << 3 = 48.
 pub const STRKEY_VERSION_ED25519_PUBKEY: u8 = 6 << 3;
 /// Stellar StrKey version byte for Ed25519 secret seed (`S...`): 18 << 3 = 144.
 pub const STRKEY_VERSION_ED25519_SEED: u8 = 18 << 3;
+
+/// FIPS 204 ML-DSA-44 domain separation context string (<= 255 bytes).
+/// Both the off-chain prover CLI and on-chain RecoveryRegistry contract enforce this exact value.
+pub const ML_DSA_44_CONTEXT: &[u8] = b"stellar-pq-recovery-v1";
+
+/// ML-DSA-44 public key length in bytes (FIPS 204).
+pub const ML_DSA_44_PK_LEN: usize = 1312;
+/// ML-DSA-44 signature length in bytes (FIPS 204).
+pub const ML_DSA_44_SIG_LEN: usize = 2420;
 
 /// Current canonical journal format version.
 pub const JOURNAL_VERSION: u32 = 1;
@@ -31,22 +42,46 @@ pub const JOURNAL_VERSION: u32 = 1;
 /// + 32 (ml_dsa_pubkey_hash) + 32 (network_id) + 32 (registry_id) + 8 (nonce).
 pub const JOURNAL_LEN: usize = 196;
 
+/// Encodes the exact 196-byte canonical recovery journal from its components.
+/// Used identically by both the RISC Zero guest and the Soroban RecoveryRegistry contract.
+pub fn encode_journal_bytes(
+    version: u32,
+    ed25519_pubkey: &[u8; 32],
+    stellar_g_address: &[u8; 56],
+    ml_dsa_pubkey_hash: &[u8; 32],
+    network_id: &[u8; 32],
+    registry_id: &[u8; 32],
+    nonce: u64,
+) -> [u8; JOURNAL_LEN] {
+    let mut out = [0u8; JOURNAL_LEN];
+    out[0..4].copy_from_slice(&version.to_be_bytes());
+    out[4..36].copy_from_slice(ed25519_pubkey);
+    out[36..92].copy_from_slice(stellar_g_address);
+    out[92..124].copy_from_slice(ml_dsa_pubkey_hash);
+    out[124..156].copy_from_slice(network_id);
+    out[156..188].copy_from_slice(registry_id);
+    out[188..196].copy_from_slice(&nonce.to_be_bytes());
+    out
+}
+
 /// Private + public inputs supplied by the host to the RISC Zero guest.
+#[cfg(feature = "prover")]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveryGuestInput {
     /// Private 32-byte raw Ed25519 seed (decoded from Stellar `S...` secret key).
     pub seed: [u8; 32],
-    /// SHA-256 digest of the new ML-DSA public key being bound to the account.
+    /// SHA-256 digest of the new ML-DSA-44 public key being bound to the account.
     pub ml_dsa_pubkey_hash: [u8; 32],
     /// Stellar network ID (`SHA-256(network_passphrase)`).
     pub network_id: [u8; 32],
-    /// Recovery registry contract ID / domain separator (32 bytes).
+    /// Recovery registry contract ID (`SHA-256(contract_C_address_ascii)`).
     pub registry_id: [u8; 32],
-    /// Anti-replay nonce.
+    /// Per-account anti-replay nonce.
     pub nonce: u64,
 }
 
 /// Public journal committed by the RISC Zero guest.
+#[cfg(feature = "prover")]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveryJournal {
     pub version: u32,
@@ -55,33 +90,34 @@ pub struct RecoveryJournal {
     /// ASCII Stellar StrKey `G...` address (56 bytes) derived from `ed25519_pubkey`.
     #[serde(with = "BigArray")]
     pub stellar_g_address: [u8; 56],
-    /// SHA-256 hash of the new ML-DSA public key (binds recipient / prevents front-running).
+    /// SHA-256 hash of the new ML-DSA-44 public key (binds recipient / prevents front-running).
     pub ml_dsa_pubkey_hash: [u8; 32],
     /// Stellar network ID (`SHA-256(network_passphrase)`).
     pub network_id: [u8; 32],
     /// Recovery registry contract ID (prevents cross-contract replay).
     pub registry_id: [u8; 32],
-    /// Anti-replay nonce.
+    /// Per-account anti-replay nonce.
     pub nonce: u64,
 }
 
+#[cfg(feature = "prover")]
 impl RecoveryJournal {
     /// Deterministic big-endian byte encoding (196 bytes) shared between
     /// the RISC Zero guest and Soroban smart contracts.
     pub fn to_bytes(&self) -> [u8; JOURNAL_LEN] {
-        let mut out = [0u8; JOURNAL_LEN];
-        out[0..4].copy_from_slice(&self.version.to_be_bytes());
-        out[4..36].copy_from_slice(&self.ed25519_pubkey);
-        out[36..92].copy_from_slice(&self.stellar_g_address);
-        out[92..124].copy_from_slice(&self.ml_dsa_pubkey_hash);
-        out[124..156].copy_from_slice(&self.network_id);
-        out[156..188].copy_from_slice(&self.registry_id);
-        out[188..196].copy_from_slice(&self.nonce.to_be_bytes());
-        out
+        encode_journal_bytes(
+            self.version,
+            &self.ed25519_pubkey,
+            &self.stellar_g_address,
+            &self.ml_dsa_pubkey_hash,
+            &self.network_id,
+            &self.registry_id,
+            self.nonce,
+        )
     }
 
     /// SHA-256 digest of the canonical journal bytes (`journal_digest` passed to
-    /// `RiscZeroVerifierRouter::verify`).
+    /// `RiscZeroVerifierInterface::verify`).
     pub fn digest(&self) -> [u8; 32] {
         let mut hasher = Sha256::new();
         hasher.update(self.to_bytes());
@@ -105,6 +141,7 @@ pub fn clamp_scalar(mut bytes: [u8; 32]) -> [u8; 32] {
 
 /// Derives the 32-byte compressed Ed25519 public key directly from a 32-byte seed:
 /// `pubkey = Ed25519_basepoint * clamp(SHA-512(seed)[0..32])`.
+#[cfg(feature = "prover")]
 pub fn derive_ed25519_pubkey_from_seed(seed: &[u8; 32]) -> [u8; 32] {
     let hash = Sha512::digest(seed);
     let mut lower = [0u8; 32];
@@ -115,6 +152,7 @@ pub fn derive_ed25519_pubkey_from_seed(seed: &[u8; 32]) -> [u8; 32] {
 
 /// Computes the complete `RecoveryJournal` from `RecoveryGuestInput`.
 /// This is the exact function executed inside the RISC Zero guest.
+#[cfg(feature = "prover")]
 pub fn compute_recovery_journal(input: &RecoveryGuestInput) -> RecoveryJournal {
     let ed25519_pubkey = derive_ed25519_pubkey_from_seed(&input.seed);
     let stellar_g_address = encode_stellar_g_address(&ed25519_pubkey);
@@ -131,9 +169,28 @@ pub fn compute_recovery_journal(input: &RecoveryGuestInput) -> RecoveryJournal {
 }
 
 /// Computes Stellar's network ID: `SHA-256(network_passphrase)`.
+#[cfg(feature = "prover")]
 pub fn stellar_network_id(passphrase: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(passphrase.as_bytes());
+    hasher.finalize().into()
+}
+
+/// Computes the canonical 32-byte registry ID from a Soroban `C...` contract address:
+/// `SHA-256(contract_c_address_ascii)`, matching on-chain
+/// `env.crypto().sha256(&env.current_contract_address().to_string().to_bytes())`.
+#[cfg(feature = "prover")]
+pub fn stellar_registry_id(contract_c_address: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(contract_c_address.as_bytes());
+    hasher.finalize().into()
+}
+
+/// Computes `SHA-256(ml_dsa_pubkey_bytes)`.
+#[cfg(feature = "prover")]
+pub fn hash_ml_dsa_pubkey(ml_dsa_pubkey: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(ml_dsa_pubkey);
     hasher.finalize().into()
 }
 
@@ -238,15 +295,12 @@ fn decode_strkey(s: &str, expected_version: u8) -> Result<[u8; 32], &'static str
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "prover"))]
 mod tests {
     use super::*;
 
     #[test]
     fn test_sep23_known_vector() {
-        // Known Stellar test vector from SEP-0023 / stellar-strkey:
-        // Secret: SDJHRQF4GCMIIKAAAQ6IHY42X73FQFLHUULAPSKKD4DFDM7UXWWCRHBE
-        // Public: GCZHXL5HXQX5ABDM26LHYRCQZ5OJFHLOPLZX47WEBP3V2PF5AVFK2A5D
         let secret = "SDJHRQF4GCMIIKAAAQ6IHY42X73FQFLHUULAPSKKD4DFDM7UXWWCRHBE";
         let expected_g = "GCZHXL5HXQX5ABDM26LHYRCQZ5OJFHLOPLZX47WEBP3V2PF5AVFK2A5D";
 
@@ -269,11 +323,13 @@ mod tests {
         )
         .unwrap();
         let network_id = stellar_network_id("Test SDF Network ; September 2015");
+        let registry_id =
+            stellar_registry_id("CAE74CV54FAAL5HQE3IN3WL4CSJ74KTJLDXZMQAOMBWMZB3PQSK3CFRM");
         let input = RecoveryGuestInput {
             seed,
-            ml_dsa_pubkey_hash: [0x11u8; 32],
+            ml_dsa_pubkey_hash: hash_ml_dsa_pubkey(&[0x11u8; ML_DSA_44_PK_LEN]),
             network_id,
-            registry_id: [0x22u8; 32],
+            registry_id,
             nonce: 42,
         };
 
@@ -292,11 +348,17 @@ mod tests {
         let mut replayed = input.clone();
         replayed.nonce = 43;
         assert_ne!(journal.digest(), compute_recovery_journal(&replayed).digest());
+
+        let mut cross_registry = input.clone();
+        cross_registry.registry_id[0] ^= 0x01;
+        assert_ne!(
+            journal.digest(),
+            compute_recovery_journal(&cross_registry).digest()
+        );
     }
 
     #[test]
     fn test_cli_random_seed_env_parity() {
-        // Optional parity check invoked by scripts/verify-stellar-sdk-parity.mjs
         if let (Ok(secret), Ok(expected_g)) = (
             std::env::var("STELLAR_TEST_SECRET"),
             std::env::var("STELLAR_TEST_PUBLIC"),
@@ -315,7 +377,11 @@ mod tests {
                 expected_g,
                 "derived G address must exactly match stellar-sdk"
             );
-            println!("PARITY_OK G={} JOURNAL_DIGEST={}", journal.g_address_str(), hex::encode(journal.digest()));
+            println!(
+                "PARITY_OK G={} JOURNAL_DIGEST={}",
+                journal.g_address_str(),
+                hex::encode(journal.digest())
+            );
         }
     }
 }

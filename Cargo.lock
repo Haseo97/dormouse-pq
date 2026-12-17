@@ -1427,6 +1427,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "recovery-registry"
+version = "0.1.0"
+dependencies = [
+ "fips204",
+ "hex",
+ "pq-recovery-core",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "ref-cast"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"

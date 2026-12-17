@@ -1,0 +1,18 @@
+[package]
+name = "recovery-registry"
+version = "0.1.0"
+edition = "2021"
+description = "Soroban Protocol 30 PQ Dormant Account Recovery Registry (RISC Zero Groth16 + CAP-87 ML-DSA-44)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pq-recovery-core = { path = "../../crates/pq-recovery-core", default-features = false }
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+pq-recovery-core = { path = "../../crates/pq-recovery-core", default-features = true }
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+fips204 = "0.5.1"
+hex = "0.4.3"
