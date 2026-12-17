@@ -21,6 +21,22 @@ The legitimate owner proves in zero knowledge that they know the original 32-byt
 
 ---
 
+## How Dormouse Plugs into Stellar's Roadmap
+
+In the Stellar Development Foundation's [Introducing the Quantum Preparedness Plan](https://stellar.org/blog/foundation-news/introducing-the-quantum-preparedness-plan) (June 9, 2026) and [Stellar's Quantum Preparedness Update](https://stellar.org/blog/foundation-news/stellars-quantum-preparedness-update) (December 4, 2026), SDF highlights a structural problem unique to classic Stellar accounts: because a classic `G...` address directly encodes the Ed25519 public key upon creation, **"dormant accounts that have never authorized a transaction"** and **"dormant accounts whose holders are unreachable"** before a migration cutoff remain exposed to Shor's algorithm even if they have never spent funds. (SDF has not published an official count of dormant accounts in those updates, so Dormouse intentionally avoids estimating one.)
+
+### Who This Is Built For
+- **Wallet providers (SEP-5 & classic keypair wallets):** Can embed Dormouse's local proving workflow so users returning after long dormancy recover classic accounts using their original `S...` seed or 12/24-word SEP-5 mnemonic without sending secrets over the network.
+- **Custodians & cold-storage operators:** Can generate the 196-byte canonical recovery proof inside an air-gapped signing environment (no short expiry window needed because anti-replay uses a monotonic on-chain `nonce`), then export only the public JSON bundle for online submission.
+- **SDF & Stellar community protocol designers:** Serves as a concrete, measurable Soroban reference artifact for the community design discussion SDF announced around dormant account recovery.
+
+### Adoption Path Across Stage 2 and Stage 3
+- **Stage 1 (Live today — Protocol 30 / CAP-87):** Dormouse proves end-to-end feasibility on Soroban today using native `ml_dsa_44_verify` and records `G -> ML-DSA-44` bindings in `RecoveryRegistryContract`.
+- **Stage 2 (Targeted Q1 2027 — native PQ signers for classic accounts):** Once Stellar Core enables attaching ML-DSA signers directly to classic `G...` accounts, the exact same **196-byte canonical journal layout** (`version | ed25519_pubkey | stellar_g_address | pq_pubkey_hash | network_id | target_id | nonce`) and **ML-DSA proof-of-possession check** can back a protocol operation or host-assisted recovery path that adds the bound PQ signer directly onto the classic account (replacing registry storage with native signer rotation).
+- **Stage 3 (Ed25519 deprecation / freeze):** When legacy Ed25519 transaction authorization is retired, the outer BN254 Groth16 verifier is the **only** component that needs to be swapped for a **native post-quantum ZK verifier** (e.g., STARK/FRI host verification in Stellar Core / Soroban); the SHA-512 seed-preimage statement, canonical journal binding, and CAP-87 ML-DSA proof-of-possession remain unchanged.
+
+---
+
 ## Mandatory Security & Honesty Limitations
 
 > **NEVER USE A REAL STELLAR MAINNET SEED OR MNEMONIC WITH THIS PROTOTYPE.**  
