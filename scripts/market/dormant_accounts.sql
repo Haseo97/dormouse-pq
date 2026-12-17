@@ -237,8 +237,8 @@ final_rows AS (
     p.sum_accounts - t.total_accounts AS diff_accounts_vs_total,
     ROUND(p.sum_xlm - t.total_xlm, 2) AS diff_xlm_vs_total,
     CASE
-      WHEN p.sum_accounts = t.total_accounts AND ABS(p.sum_xlm - t.total_xlm) < 0.01
-        THEN 'OK: sum(cohorts 1+2+4+5) == total_master_weight_gt_0 (0 diff)'
+      WHEN p.sum_accounts = t.total_accounts AND ROUND(ABS(p.sum_xlm - t.total_xlm), 2) <= 0.01
+        THEN 'OK: sum(cohorts 1+2+4+5) == total_master_weight_gt_0 (within <= 0.01 XLM float rounding tolerance)'
       ELSE 'MISMATCH: inspect diff_accounts_vs_total and diff_xlm_vs_total'
     END AS definition
   FROM partition_sum AS p

@@ -37,6 +37,30 @@ In the Stellar Development Foundation's [Introducing the Quantum Preparedness Pl
 
 ---
 
+## Market: How Big Is the Problem
+
+Measured directly from SDF's public BigQuery **Hubble** dataset (`` `crypto-stellar.crypto_stellar_dbt.accounts_current` ``, snapshot **`2026-12-17 16:49:58 UTC`** — reproducible via [`scripts/market/dormant_accounts.sql`](./scripts/market/dormant_accounts.sql), raw aggregate export in [`docs/market/dormant-snapshot-2026-12-17.csv`](./docs/market/dormant-snapshot-2026-12-17.csv), methodology & caveats in [`scripts/market/README.md`](./scripts/market/README.md)):
+
+- **Headline upper bound:** **Up to 5.43M accounts** (`5,428,758` — `51.59%` of live `master_weight > 0` accounts) holding **~7.30B XLM** (`7,300,382,444.20` XLM, **~15%** / `15.36%` of XLM held by accounts with `master_weight > 0`) have **not been used as a transaction source since Protocol 19 (`2022-06-08 15:00 UTC`, ≥ 4.5 years)**. Roughly **~588k** (`587,981`) of them hold **`> 100 XLM`** (`7.28B XLM`), showing the balance concentration is not merely dust/spam accounts.
+- Another **`1,636,047` accounts** (`2.70B XLM`, `134,746` holding `> 100 XLM`) have had no outgoing transaction as a transaction source for **> 1 year** (`2022-06-08 <= sequence_time < snapshot - 1y`), of which **`470,836` accounts** (`495.01M XLM`) have had none for **> 3 years**.
+
+| Cohort (`master_weight > 0`, live) | Accounts | Total XLM | Accounts `> 100 XLM` | % of Primary XLM |
+|---|---:|---:|---:|---:|
+| `active_within_1y` | `756,389` | `28,989,074,960.21` | `86,932` | `60.99%` |
+| `no_outgoing_gt_1y` *(P19 ≤ `sequence_time` < 1y)* | `1,636,047` | `2,700,524,525.64` | `134,746` | `5.68%` |
+| &nbsp;&nbsp;↳ `no_outgoing_gt_3y` *(cumulative subset of >1y)* | `470,836` | `495,008,672.96` | `32,194` | `1.04%` |
+| `no_outgoing_since_p19` *(created `< 2022-06-08`, no tx source since P19)* | **`5,428,758`** | **`7,300,382,444.20`** | **`587,981`** | **`15.36%`** |
+| `never_sent_created_after_p19` *(separate — NOT counted as dormant)* | `2,701,955` | `8,541,404,199.40` | `393,211` | `17.97%` |
+| **Total (`master_weight > 0`, live deduplicated)** | **`10,523,149`** | **`47,531,386,129.45`** | **`1,202,870`** | **`100.00%`** |
+
+### Mandatory Methodology & Upper-Bound Caveats
+- **This is an upper bound, not a count of "lost accounts":** `sequence_time` updates only when an account acts as a **transaction source** (or executes `Bump Sequence`). An account can still be active as an **operation source** (for example, submitted through a channel account) or as a **signer** on another account without touching its own `sequence_time`. Moreover, **dormant ≠ lost** — many long-inactive accounts with substantial XLM balances are deliberate **cold storage**, institutional reserves, or long-term holdings.
+- **Post-Protocol-19 never-sent accounts are excluded from dormancy:** The `2,701,955` accounts (`8.54B XLM`) in `never_sent_created_after_p19` were created on or after `2022-06-08 15:00 UTC` with `sequence_time = 1970-01-01` (never used as a transaction source) and are reported separately rather than counted as dormant.
+- **`master_weight = 0` accounts are excluded:** `814,146` live accounts (`57.06B XLM` total) have `master_weight = 0` and are excluded from the primary counts, including a single locked account holding **~55.44B XLM** (SDF's 2019 burn account).
+- **XLM balances only:** `accounts_current.balance` covers native **XLM** only; issued assets (USDC, EURC, RWAs, etc.) live in `trust_lines` and are not included.
+
+---
+
 ## Mandatory Security & Honesty Limitations
 
 > **NEVER USE A REAL STELLAR MAINNET SEED OR MNEMONIC WITH THIS PROTOTYPE.**  
