@@ -96,8 +96,8 @@ const SIM_SOURCE_KEY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7
 
 export function hexToUint8Array(hex: string): Uint8Array {
   const clean = hex.trim().replace(/^0x/i, "");
-  if (clean.length % 2 !== 0) {
-    throw new Error("Invalid hex length");
+  if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(clean)) {
+    throw new Error("Invalid hex encoding");
   }
   const bytes = new Uint8Array(clean.length / 2);
   for (let i = 0; i < bytes.length; i++) {
@@ -153,13 +153,12 @@ function toScBytes(hex: string): xdr.ScVal {
 }
 
 export async function fetchOnChainStatus(
-  ed25519PubkeyHex: string,
-  registryAddress: string = REGISTRY_V2_CONTRACT
+  ed25519PubkeyHex: string
 ): Promise<OnChainAccountStatus> {
   const pkVal = toScBytes(ed25519PubkeyHex);
 
-  const nonceTx = buildContractTx(SIM_SOURCE_KEY, "0", registryAddress, "get_nonce", [pkVal]);
-  const bindTx = buildContractTx(SIM_SOURCE_KEY, "0", registryAddress, "get_binding", [pkVal]);
+  const nonceTx = buildContractTx(SIM_SOURCE_KEY, "0", REGISTRY_V2_CONTRACT, "get_nonce", [pkVal]);
+  const bindTx = buildContractTx(SIM_SOURCE_KEY, "0", REGISTRY_V2_CONTRACT, "get_binding", [pkVal]);
 
   const [nonceSim, bindSim] = await Promise.all([
     server.simulateTransaction(nonceTx),
@@ -191,7 +190,7 @@ export async function fetchOnChainStatus(
     bound,
     boundAtLedger,
     mlDsaPubkeyHashHex,
-    registryContract: registryAddress,
+    registryContract: REGISTRY_V2_CONTRACT,
   };
 }
 
@@ -230,14 +229,12 @@ function parseSimSuccess(sim: rpc.Api.SimulateTransactionSuccessResponse): Simul
 }
 
 export async function simulateRegisterRecovery(
-  bundle: RecoveryBundle,
-  overrideRegistry?: string
+  bundle: RecoveryBundle
 ): Promise<SimulationOutcome> {
-  const targetRegistry = overrideRegistry || bundle.registry_address || REGISTRY_V2_CONTRACT;
   const tx = buildContractTx(
     SIM_SOURCE_KEY,
     "0",
-    targetRegistry,
+    REGISTRY_V2_CONTRACT,
     "register_recovery",
     buildRegisterArgs(bundle)
   );
@@ -309,7 +306,7 @@ export async function simulateAttackScenario(
   const tx = buildContractTx(
     SIM_SOURCE_KEY,
     "0",
-    bundle.registry_address || REGISTRY_V2_CONTRACT,
+    REGISTRY_V2_CONTRACT,
     "register_recovery",
     buildRegisterArgs(mutated)
   );
@@ -333,14 +330,12 @@ export async function simulateAttackScenario(
 }
 
 export async function simulateVerifyBoundSignature(params: {
-  registryAddress?: string;
   ed25519PubkeyHex: string;
   messageHex: string;
   signatureHex: string;
   contextHex: string;
   tamperSignature?: boolean;
 }): Promise<SimulationOutcome> {
-  const registry = params.registryAddress || REGISTRY_V2_CONTRACT;
   const sigHex = params.tamperSignature
     ? flipHexByte(params.signatureHex, 0)
     : params.signatureHex;
@@ -352,7 +347,13 @@ export async function simulateVerifyBoundSignature(params: {
     toScBytes(params.contextHex),
   ];
 
-  const tx = buildContractTx(SIM_SOURCE_KEY, "0", registry, "verify_bound_signature", args);
+  const tx = buildContractTx(
+    SIM_SOURCE_KEY,
+    "0",
+    REGISTRY_V2_CONTRACT,
+    "verify_bound_signature",
+    args
+  );
   try {
     const sim = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
@@ -379,7 +380,6 @@ export async function simulateVerifyBoundSignature(params: {
 export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
   bundle: RecoveryBundle
 ): Promise<SubmitOutcome> {
-  const targetRegistry = bundle.registry_address || REGISTRY_V2_CONTRACT;
   try {
     const feePayer = Keypair.random();
     const fbRes = await fetch(`${TESTNET_FRIENDBOT_URL}?addr=${feePayer.publicKey()}`);
@@ -388,7 +388,7 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
     }
 
     const sourceAccount = await server.getAccount(feePayer.publicKey());
-    const contract = new Contract(targetRegistry);
+    const contract = new Contract(REGISTRY_V2_CONTRACT);
     const tx = new TransactionBuilder(sourceAccount, {
       fee: BASE_FEE,
       networkPassphrase: Networks.TESTNET,

@@ -640,6 +640,65 @@ a:hover {
   font-size: 12.5px;
 }
 
+.text-accent {
+  color: var(--accent);
+}
+
+.fw-700 {
+  font-weight: 700;
+}
+
+.mb-4 {
+  margin-bottom: 4px;
+}
+
+.mb-6 {
+  margin-bottom: 6px;
+}
+
+.mb-10 {
+  margin-bottom: 10px;
+}
+
+.mb-12 {
+  margin-bottom: 12px;
+}
+
+.mb-14 {
+  margin-bottom: 14px;
+}
+
+.mb-16 {
+  margin-bottom: 16px;
+}
+
+.mb-18 {
+  margin-bottom: 18px;
+}
+
+.mt-6 {
+  margin-top: 6px;
+}
+
+.mt-12 {
+  margin-top: 12px;
+}
+
+.inline-pulse-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.attack-title {
+  font-size: 13.5px;
+}
+
+.attack-expected {
+  font-size: 11px;
+  color: var(--muted);
+}
+
 #execution-output,
 #recorded-transactions {
   scroll-margin-top: 88px;

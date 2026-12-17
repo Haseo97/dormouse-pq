@@ -22,6 +22,7 @@ import {
   simulateVerifyBoundSignature,
   submitRegisterRecoveryWithEphemeralTestnetPayer,
 } from "./lib/soroban";
+import { MAX_BUNDLE_FILE_BYTES, validateRecoveryBundle } from "./lib/validateBundle";
 
 const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
 const RECORDED_REGISTER_TX = RECORDED_TESTNET_TXS[0];
@@ -152,10 +153,7 @@ export default function App() {
   const refreshStatus = useCallback(async (target: RecoveryBundle) => {
     setStatusLoading(true);
     try {
-      const s = await fetchOnChainStatus(
-        target.ed25519_pubkey_hex,
-        target.registry_address || REGISTRY_V2_CONTRACT
-      );
+      const s = await fetchOnChainStatus(target.ed25519_pubkey_hex);
       setStatus(s);
     } catch {
       setStatus(null);
@@ -210,7 +208,7 @@ export default function App() {
 
     const ok = window.confirm(
       `Submit a REAL register_recovery transaction to Stellar Testnet (registry v2 ${shortMiddle(
-        bundle.registry_address || REGISTRY_V2_CONTRACT,
+        REGISTRY_V2_CONTRACT,
         6,
         6
       )})?\n\nAccount: ${bundle.stellar_g_address}\nCurrent nonce: ${bundle.nonce} -> will permanently increment to ${
@@ -240,23 +238,25 @@ export default function App() {
     }
   }
 
+  const hasPostActionVector = Boolean(
+    bundle.post_action_msg_hex && bundle.post_action_sig_hex && bundle.post_action_ctx_hex
+  );
+
   async function handleVerifyBound(tamper: boolean) {
     setPqVerifyLoading(true);
     const target =
-      pqTargetMode === "loaded" && status?.bound
+      pqTargetMode === "loaded" && status?.bound && hasPostActionVector
         ? {
             ed25519PubkeyHex: bundle.ed25519_pubkey_hex,
             messageHex: bundle.post_action_msg_hex,
             signatureHex: bundle.post_action_sig_hex,
             contextHex: bundle.post_action_ctx_hex,
-            registryAddress: bundle.registry_address || REGISTRY_V2_CONTRACT,
           }
         : {
             ed25519PubkeyHex: RECORDED_POST_RECOVERY_VECTOR.ed25519_pubkey_hex,
             messageHex: RECORDED_POST_RECOVERY_VECTOR.post_action_msg_hex,
             signatureHex: RECORDED_POST_RECOVERY_VECTOR.post_action_sig_hex,
             contextHex: RECORDED_POST_RECOVERY_VECTOR.post_action_ctx_hex,
-            registryAddress: REGISTRY_V2_CONTRACT,
           };
 
     const out = await simulateVerifyBoundSignature({
@@ -272,26 +272,26 @@ export default function App() {
     setUploadError(null);
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_BUNDLE_FILE_BYTES) {
+      setUploadError(
+        `Bundle file is too large (${file.size.toLocaleString()} bytes). Maximum allowed size is 64 KB (65,536 bytes).`
+      );
+      e.target.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as RecoveryBundle;
-        const required: (keyof RecoveryBundle)[] = [
-          "stellar_g_address",
-          "ed25519_pubkey_hex",
-          "ml_dsa_pubkey_hex",
-          "ml_dsa_signature_hex",
-          "journal_hex",
-          "seal_hex",
-        ];
-        for (const k of required) {
-          if (!parsed[k]) {
-            throw new Error(`Required field "${k}" is missing from the bundle file.`);
-          }
+        let rawJson: unknown;
+        try {
+          rawJson = JSON.parse(String(reader.result));
+        } catch {
+          throw new Error("Invalid JSON file: could not parse recovery bundle.");
         }
+        const validated = validateRecoveryBundle(rawJson);
         const matchesOfficialDemo =
-          parsed.stellar_g_address === DEMO_BUNDLE.stellar_g_address;
-        setBundle(parsed);
+          validated.stellar_g_address === DEMO_BUNDLE.stellar_g_address;
+        setBundle(validated);
         setIsOfficialDemoBundle(matchesOfficialDemo);
         setBundleLabel(
           matchesOfficialDemo
@@ -308,6 +308,9 @@ export default function App() {
       } catch (err) {
         setUploadError(err instanceof Error ? err.message : "Invalid recovery bundle JSON file.");
       }
+    };
+    reader.onerror = () => {
+      setUploadError("Could not read the selected file.");
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -366,7 +369,7 @@ export default function App() {
               ownership inside the RISC Zero zkVM and binds a fresh{" "}
               <strong>ML-DSA-44 (FIPS 204 / CAP-87)</strong> key on Soroban.
             </p>
-            <div className="callout callout-warn mono" style={{ marginBottom: 18 }}>
+            <div className="callout callout-warn mono mb-18">
               <strong>[HONESTY NOTICE]</strong> The ML-DSA-44 (CAP-87) binding and SHA-512 seed
               preimage proof are quantum-resistant, but the{" "}
               <strong>Groth16 / BN254 wrapper is NOT quantum-safe</strong> (vulnerable to
@@ -426,7 +429,7 @@ export default function App() {
           <div className="vault-box mono">
             <div className="vault-box-head">
               <span>PROVEN STATEMENT · RISC ZERO v3.2.0</span>
-              <span style={{ color: "var(--accent)" }}>
+              <span className="text-accent">
                 IMAGE {shortMiddle(PINNED_IMAGE_ID, 4, 4)}
               </span>
             </div>
@@ -490,7 +493,7 @@ export default function App() {
                 )}
               </div>
 
-              <div className="kv-list mono" style={{ marginBottom: 16 }}>
+              <div className="kv-list mono mb-16">
                 <div className="kv-row">
                   <span>dormant_account</span>
                   <span className="kv-val">{shortMiddle(bundle.stellar_g_address, 10, 8)}</span>
@@ -524,11 +527,19 @@ export default function App() {
                 </div>
                 <div className="kv-row">
                   <span>ml_dsa_pk_hash</span>
-                  <span className="kv-val">{shortMiddle(bundle.ml_dsa_pubkey_hash_hex, 10, 8)}</span>
+                  <span className="kv-val">
+                    {bundle.ml_dsa_pubkey_hash_hex
+                      ? shortMiddle(bundle.ml_dsa_pubkey_hash_hex, 10, 8)
+                      : "—"}
+                  </span>
                 </div>
                 <div className="kv-row">
                   <span>journal_digest</span>
-                  <span className="kv-val">{shortMiddle(bundle.journal_digest_hex, 10, 8)}</span>
+                  <span className="kv-val">
+                    {bundle.journal_digest_hex
+                      ? shortMiddle(bundle.journal_digest_hex, 10, 8)
+                      : "—"}
+                  </span>
                 </div>
                 <div className="kv-row">
                   <span>seal_selector</span>
@@ -569,7 +580,7 @@ export default function App() {
                 </button>
               </div>
               {uploadError && (
-                <div className="callout callout-err small" style={{ marginTop: 12 }}>
+                <div className="callout callout-err small mt-12">
                   {uploadError}
                 </div>
               )}
@@ -594,7 +605,7 @@ export default function App() {
                 )}
               </div>
 
-              <p className="small muted" style={{ marginBottom: 14 }}>
+              <p className="small muted mb-14">
                 <strong>Simulate</strong> runs a live{" "}
                 <span className="mono">simulateTransaction</span> against Stellar Testnet RPC
                 without changing state or nonce (repeatable anytime).{" "}
@@ -603,7 +614,7 @@ export default function App() {
                 uploaded bundle.
               </p>
 
-              <div className="btn-row" style={{ marginBottom: 16 }}>
+              <div className="btn-row mb-16">
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -643,7 +654,7 @@ export default function App() {
               </div>
 
               {submitBlockedForOfficialDemo && (
-                <div className="callout callout-warn small" style={{ marginBottom: 12 }}>
+                <div className="callout callout-warn small mb-12">
                   <strong>Official Demo Protected:</strong>{" "}
                   <span className="mono">Submit for real</span> is disabled for the official demo
                   bundle so <span className="mono">nonce=0</span> stays unspent for every reviewer.
@@ -661,7 +672,7 @@ export default function App() {
               )}
 
               {bundleAlreadyConsumed && status && (
-                <div className="callout callout-warn" style={{ marginBottom: 12 }}>
+                <div className="callout callout-warn mb-12">
                   <div className="callout-head mono">
                     <span>
                       NONCE ALREADY CONSUMED (ON-CHAIN {status.nonce} &gt; BUNDLE {bundle.nonce})
@@ -682,7 +693,7 @@ export default function App() {
                       Stellar Expert TX {shortMiddle(recordedTxForBundle.txHash, 8, 6)} ↗
                     </a>
                   </div>
-                  <div className="small muted" style={{ marginTop: 6 }}>
+                  <div className="small muted mt-6">
                     Attack rejection tests (Section 02) and post-recovery{" "}
                     <span className="mono">verify_bound_signature</span> (Section 03) remain fully
                     runnable below.
@@ -691,9 +702,9 @@ export default function App() {
               )}
 
               {simLoading && (
-                <div className="callout callout-sim loading-banner" style={{ marginBottom: 12 }}>
+                <div className="callout callout-sim loading-banner mb-12">
                   <div className="callout-head mono">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <span className="inline-pulse-label">
                       <span className="pulse" /> SIMULATING ON STELLAR TESTNET RPC...
                     </span>
                   </div>
@@ -707,8 +718,7 @@ export default function App() {
 
               {simResult && (
                 <div
-                  className={`callout ${simResult.ok ? "callout-sim" : "callout-err"}`}
-                  style={{ marginBottom: 12 }}
+                  className={`callout mb-12 ${simResult.ok ? "callout-sim" : "callout-err"}`}
                 >
                   <div className="callout-head mono">
                     <span>
@@ -749,12 +759,11 @@ export default function App() {
 
               {submitResult && (
                 <div
-                  className={`callout ${submitResult.ok ? "callout-ok" : "callout-err"}`}
-                  style={{ marginBottom: 12 }}
+                  className={`callout mb-12 ${submitResult.ok ? "callout-ok" : "callout-err"}`}
                 >
                   {submitResult.ok ? (
                     <div className="mono small">
-                      <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                      <div className="fw-700 mb-6">
                         RECORDED ON TESTNET · LEDGER {submitResult.ledger}
                       </div>
                       <div className="mono-wrap">
@@ -782,7 +791,7 @@ export default function App() {
 
               {replayDemoResult && (
                 <div className="callout callout-err">
-                  <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                  <div className="mono fw-700 mb-4">
                     REPLAY BLOCKED · {replayDemoResult.error?.code} (#
                     {replayDemoResult.error?.contractCode})
                   </div>
@@ -847,7 +856,7 @@ export default function App() {
                     className={`attack-card ${err ? "rejected" : ""}`}
                   >
                     <div className="attack-head">
-                      <strong style={{ fontSize: 13.5 }}>{spec.title}</strong>
+                      <strong className="attack-title">{spec.title}</strong>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm mono"
@@ -858,14 +867,14 @@ export default function App() {
                       </button>
                     </div>
                     <p className="attack-desc">{spec.description}</p>
-                    <div className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
+                    <div className="mono attack-expected">
                       Expected: {spec.expectedCode}
                     </div>
                     {state?.outcome && (
                       <div className={err ? "callout callout-err" : "callout callout-warn"}>
                         {err ? (
                           <>
-                            <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                            <div className="mono fw-700 mb-4">
                               BLOCKED · {err.code}
                               {err.contractCode !== undefined ? ` (#${err.contractCode})` : ""} ·{" "}
                               {err.layer}
@@ -917,19 +926,19 @@ export default function App() {
                   className={`btn btn-sm mono ${
                     pqTargetMode === "loaded" ? "btn-primary" : "btn-secondary"
                   }`}
-                  disabled={!status?.bound}
+                  disabled={!status?.bound || !hasPostActionVector}
                   onClick={() => {
                     setPqTargetMode("loaded");
                     setPqVerifyValid(null);
                     setPqVerifyTampered(null);
                   }}
                 >
-                  Loaded Bundle {status?.bound ? "(Bound)" : "(Not Bound Yet)"}
+                  Loaded Bundle {status?.bound && hasPostActionVector ? "(Bound)" : "(Not Bound Yet)"}
                 </button>
               </div>
             </div>
 
-            <div className="callout callout-warn small" style={{ marginBottom: 14 }}>
+            <div className="callout callout-warn small mb-14">
               <strong>Stateless Demo Scope:</strong>{" "}
               <span className="mono">verify_bound_signature</span> is a post-recovery authentication
               demo with <strong>no per-action replay protection</strong> (only{" "}
@@ -938,7 +947,7 @@ export default function App() {
               <strong>per-action nonce / sequence number</strong> into every signed action.
             </div>
 
-            <div className="kv-list mono" style={{ marginBottom: 16 }}>
+            <div className="kv-list mono mb-16">
               <div className="kv-row">
                 <span>bound_account</span>
                 <span className="kv-val">
@@ -957,7 +966,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="btn-row" style={{ marginBottom: 14 }}>
+            <div className="btn-row mb-14">
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
@@ -979,7 +988,7 @@ export default function App() {
             <div className="grid-2">
               {pqVerifyValid && (
                 <div className={`callout ${pqVerifyValid.ok ? "callout-ok" : "callout-err"}`}>
-                  <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                  <div className="mono fw-700 mb-4">
                     {pqVerifyValid.ok
                       ? "SIMULATION PASSED · CAP-87 ML-DSA-44 RETURNED TRUE"
                       : `FAILED · ${pqVerifyValid.error?.code}`}
@@ -999,7 +1008,7 @@ export default function App() {
 
               {pqVerifyTampered && (
                 <div className="callout callout-err">
-                  <div className="mono" style={{ fontWeight: 700, marginBottom: 4 }}>
+                  <div className="mono fw-700 mb-4">
                     BLOCKED ON TESTNET · {pqVerifyTampered.error?.code} (
                     {pqVerifyTampered.error?.layer})
                   </div>
@@ -1022,7 +1031,7 @@ export default function App() {
                   <h3>{tx.label}</h3>
                   <span className="badge b-ok mono">{tx.badge}</span>
                 </div>
-                <div className="kv-list mono" style={{ marginBottom: 10 }}>
+                <div className="kv-list mono mb-10">
                   <div className="kv-row">
                     <span>account / contract</span>
                     <span className="kv-val">{shortMiddle(tx.accountOrContract, 8, 8)}</span>
@@ -1063,7 +1072,7 @@ export default function App() {
               <span>
                 Linux x86_64 / Windows WSL2 Ubuntu + Docker Engine · ~5.6–7.0 min · ~9.8 GiB RAM
               </span>
-              <span style={{ color: "var(--accent)" }}>SEED NEVER LEAVES YOUR DEVICE</span>
+              <span className="text-accent">SEED NEVER LEAVES YOUR DEVICE</span>
             </div>
             <pre>
               <span className="t-dim">
