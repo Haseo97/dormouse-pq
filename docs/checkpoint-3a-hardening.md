@@ -69,6 +69,9 @@ Network: Stellar Testnet (`Test SDF Network ; September 2015`, Protocol 30 / `st
 - Redeployed upgraded `RecoveryRegistryContract` v2 (`15,217 B` WASM) to live Stellar Testnet:
   - Contract ID: `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`
   - Deploy TX: `851e753175b1ed205d77c4a54d12d77452b835215aacd476c72690e9beaf8389`
+  - Live v2 `register_recovery` (`GDAYWOPTPQWBRBDPBPK5TO6I2XMJXJTMTNTUR5CB6SCVCPKOK3ZOIXAW`): TX `2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675` (Ledger `6293375`, `SUCCESS`, `37,154,252` CPU insns, `963,404` stroops)
+  - Live v2 `verify_bound_signature`: TX `94860b8515042d8bf8b1330de6e2457859c840d3c751e912be5e4bbf1f80a52b` (Ledger `6293377`, `SUCCESS`, `2,344,885` CPU insns, `8,107` stroops)
+  - Live v2 post-bind replay check: rejected with `Error(Contract, #13)` (`NONCE_MISMATCH`)
 
 ### TypeScript Error Mapper (`client/src/errors.ts`) — Verified on Live Testnet
 - Front-running ML-DSA pubkey swap (`Error(Contract, #10)`): `ML_DSA_KEY_MISMATCH` -> `"Proof tidak cocok dengan kunci ML-DSA ini (hash pubkey ML-DSA berbeda; percobaan substitusi kunci / front-running ditolak)."`

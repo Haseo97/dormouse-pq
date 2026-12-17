@@ -22,8 +22,12 @@ The legitimate owner proves in zero knowledge that they know the original 32-byt
    - Because the private witness is the raw 32-byte Ed25519 seed, STARK proving MUST run locally on the owner's machine. Only the STARK-to-Groth16 wrap (whose input is a zero-knowledge STARK receipt containing no seed) could safely be offloaded.
 4. **Unaudited on-chain verifier:**  
    - `NethermindEth/stellar-risc0-verifier` explicitly carries an *unaudited* notice.
-5. **SEP-5 mnemonic derivation boundary:**  
-   - When using `--mnemonic` in the CLI, BIP-39 PBKDF2-HMAC-SHA512 + SLIP-10 (`m/44'/148'/x'`) runs locally in the CLI to derive the 32-byte Ed25519 seed; the RISC Zero guest proves the SHA-512 + Ed25519 preimage relation for that 32-byte seed.
+5. **SEP-5 mnemonic derivation runs outside the zkVM guest:**  
+   - When using `--mnemonic` in `scripts/prove-recovery.mjs`, BIP-39 PBKDF2-HMAC-SHA512 + SLIP-10 (`m/44'/148'/x'`) runs **locally in the CLI outside the RISC Zero guest** to derive the 32-byte SLIP-10 Ed25519 seed.
+   - The zkVM proof proves knowledge of that 32-byte SLIP-10 Ed25519 seed (i.e., the **SHA-512 preimage** satisfying `pubkey == Ed25519_basepoint * clamp(SHA-512(seed)[0..32])`), not the BIP-39 word list itself. Because a quantum attacker with Shor's algorithm can recover only the clamped Ed25519 scalar and cannot invert SHA-512, proving the SLIP-10 seed preimage preserves the core anti-Shor recovery property without adding 2,048 PBKDF2 rounds inside the zkVM.
+6. **Mainnet safety check privacy disclosure:**  
+   - Before invoking the local prover, `scripts/prove-recovery.mjs` queries Stellar's **public Mainnet Horizon** (`https://horizon.stellar.org/accounts/<G>`) by sending the derived **public `G...` address** (never the `S...` seed or mnemonic) so active/funded Mainnet accounts are hard-refused.
+   - If you require strict zero-network privacy during proving (e.g. air-gapped environment) and are 100% sure the seed is a disposable Testnet key, pass `--allow-offline-check`.
 
 ---
 
@@ -65,8 +69,8 @@ This contract uses a **monotonic per-account `nonce` (`0 -> 1 -> ...`)** without
 | **STARK proving (12-thread CPU)** | **`251.9 s` – `326.7 s`** (`1,091,291` user cycles, `1,310,720` total cycles, 2 segments, `222,668 B` seal) |
 | **Groth16 wrap (x86_64 Docker)** | **`86.9 s` – `93.9 s`** (`260 B` seal = 4B selector `2f34b762` + 256B BN254 proof) |
 | **Total local proving time** | **`338.8 s` – `420.6 s`** (~5.6–7.0 min) |
-| **On-chain `register_recovery` cost** | **`37,107,074` CPU insns** (~37.1% of 100M Soroban limit), `2,328 B` persistent write |
-| **On-chain `verify_bound_signature` cost** | **`2,344,137` CPU insns** (~2.3% of 100M limit), `8,107` stroops (`0.00081 XLM`) |
+| **On-chain `register_recovery` cost (v2)** | **`37,154,252` CPU insns** (~37.2% of 100M Soroban limit), `2,328 B` persistent write, `963,404` stroops (incl. 500k-ledger rent for 1312B ML-DSA key) |
+| **On-chain `verify_bound_signature` cost (v2)** | **`2,344,885` CPU insns** (~2.3% of 100M limit), `8,107` stroops (`0.00081 XLM`) |
 
 ---
 
@@ -77,13 +81,13 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 | Item | Contract ID / TX Hash | Result / Cost |
 |---|---|---|
 | **Nethermind `RiscZeroGroth16Verifier` (`v3.2.0`, selector `2f34b762`)** | Contract: `CAE74CV54FAAL5HQE3IN3WL4CSJ74KTJLDXZMQAOMBWMZB3PQSK3CFRM` <br> Deploy TX: `fffc76613ffdaedd39271a232b8bb040d04ba46834267ef571a7071df410e3de` | Deployed (upgraded from yanked `v3.0.x` to patched `v3.2.0`) |
-| **`RecoveryRegistryContract` (v2, with field pre-checks `#7..#13`)** | Contract: `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V` <br> Deploy TX: `851e753175b1ed205d77c4a54d12d77452b835215aacd476c72690e9beaf8389` | `15,217 B` WASM, pinned `IMAGE_ID = 2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8` |
-| **`RecoveryRegistryContract` (v1, Checkpoint 2 E2E)** | Contract: `CAJ4YYD3A32FY5MK5YLS2ZIATWOV2RIKI6H3VUJZOZMABFXY4UBGOS4S` <br> Deploy TX: `7fbb57ea8f78352c8f751302797b0958d6a868d633aaa3472c98743666fcbebc` | `13,297 B` WASM |
-| **Live `register_recovery` (account `GBPCPCZS...4GV67AS`)** | TX: `0002a12b6378fc27800e77f72abd529f0e4fa723a03997c5f685a39874cec494` (Ledger `6292899`) | `SUCCESS` — `37,107,074` CPU insns, `959,066` stroops (incl. 500k-ledger rent for 1312B ML-DSA key) |
-| **Live `verify_bound_signature` (post-recovery ML-DSA-44 auth)** | TX: `c657a2e183723c1d3622098b286e74bd8f631a519eea47732af80c7190e93d0f` (Ledger `6292901`) | `SUCCESS` (`true`) — `2,344,137` CPU insns, `8,107` stroops |
+| **`RecoveryRegistryContract` v2 (active, with pre-checks `#7..#13`)** | Contract: `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V` <br> Deploy TX: `851e753175b1ed205d77c4a54d12d77452b835215aacd476c72690e9beaf8389` | `15,217 B` WASM, pinned `IMAGE_ID = 2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8` |
+| **Live v2 `register_recovery` (`GDAYWOPT...K3ZOIXAW`)** | TX: `2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675` (Ledger `6293375`) | `SUCCESS` — `37,154,252` CPU insns, `963,404` stroops (`nonce 0 -> 1`) |
+| **Live v2 `verify_bound_signature` (post-recovery ML-DSA-44 auth)** | TX: `94860b8515042d8bf8b1330de6e2457859c840d3c751e912be5e4bbf1f80a52b` (Ledger `6293377`) | `SUCCESS` (`true`) — `2,344,885` CPU insns, `8,107` stroops |
+| **Live v2 Attack Checks (on `CCN7EQRN...2O4V`)** | Front-run ML-DSA pubkey swap (`#10 ML_DSA_KEY_MISMATCH`), corrupt ML-DSA sig (`CAP-87 Error(Crypto, InvalidInput)`), tampered Groth16 seal (`#2 INVALID_ZK_PROOF`), and post-bind replay of `GDAYWOPT...` (`#13 NONCE_MISMATCH`) | All 4 rejected on live Stellar Testnet (`scripts/testnet-e2e-verify.mjs`) |
+| **`RecoveryRegistryContract` v1 (Checkpoint 2 archive)** | Contract: `CAJ4YYD3A32FY5MK5YLS2ZIATWOV2RIKI6H3VUJZOZMABFXY4UBGOS4S` <br> `register_recovery`: `0002a12b6378fc27800e77f72abd529f0e4fa723a03997c5f685a39874cec494` <br> `verify_bound_signature`: `c657a2e183723c1d3622098b286e74bd8f631a519eea47732af80c7190e93d0f` | `SUCCESS` (`37,107,074` insns / `2,344,137` insns) |
 | **Live direct Groth16 seed proof verify (`GAA6NLZC...RE32CTV`)** | TX: `c3898067e2e39a2d00fa1ea15579de536e82824831d1fbcbcf16c88b4e8281c1` (Ledger `6292647`) | `SUCCESS` — `34,302,959` CPU insns, `12,470` stroops |
 | **Live CAP-87 ML-DSA-44 spike (`CBMOJOFY...R3H4YVVJ`)** | TX: `9dee8081bd9b5f43063a37bf543aa384cbc867cd9cf5f40314f6ea7d8edc2614` (Ledger `6291979`) | `SUCCESS` (`true`) — `2,057,268` CPU insns, `10,523` stroops |
-| **Live Testnet Attack Checks (rejected via simulation on `CCN7EQRN...`)** | Pre-bind front-run ML-DSA swap (`#10 ML_DSA_KEY_MISMATCH`), corrupt ML-DSA sig (`CAP-87 Error(Crypto, InvalidInput)`), tampered Groth16 seal (`#2 INVALID_ZK_PROOF`), and post-bind replay (`#13 NONCE_MISMATCH`) | All rejected on live Stellar Testnet (see `scripts/testnet-e2e-verify.mjs`) |
 
 ---
 
@@ -116,7 +120,7 @@ node scripts/prove-recovery.mjs --mnemonic "word1 ... word12" --account-index 0 
 node scripts/prove-recovery.mjs --random-demo --out demo/testnet-demo-bundle.json
 ```
 
-The CLI automatically refuses Mainnet passphrases and checks `https://horizon.stellar.org/accounts/<G>` to block funded Mainnet accounts before invoking the prover.
+The CLI automatically refuses Mainnet passphrases and queries `https://horizon.stellar.org/accounts/<G>` (sending only the public `G...` address, never the seed/mnemonic) to block funded Mainnet accounts before invoking the prover. Pass `--allow-offline-check` only in a strictly offline environment with a known disposable Testnet seed.
 
 ---
 
