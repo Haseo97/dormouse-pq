@@ -4,6 +4,17 @@
 > **Live Web Demo (Stellar Testnet):** https://dormouse-pq.vercel.app  
 > *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see Mandatory Security & Honesty Limitations below).
 
+## For Judges: Verify in 60 Seconds
+
+- **Live Web Demo (no Docker, no wallet required):** https://dormouse-pq.vercel.app
+- **Recorded Testnet `register_recovery` TX (Registry v2 `CCN7...2O4V`):** [`2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`, `37,154,252` CPU insns, `nonce 0 -> 1`)
+- **Try it live in 3 steps:**
+  1. Open https://dormouse-pq.vercel.app and click **Simulate on Testnet** — runs a live Soroban RPC `simulateTransaction` verifying the pre-generated RISC Zero Groth16 seed proof + CAP-87 ML-DSA-44 challenge signature on `CCN7...2O4V` (read-only, nonce stays `0`).
+  2. Scroll to **02 · Live Testnet Attack Rejection Panel** and click **Run All 7 Live Attack Checks** — watches Testnet reject front-running (`#10`), replay (`#13`), account spoofing (`#9`), cross-network (`#11`), cross-registry (`#12`), corrupted ML-DSA-44 signature (CAP-87 host trap), and tampered Groth16 seal (`#2`).
+  3. Scroll to **03 · Post-Recovery ML-DSA-44 Authentication** and test both **Simulate Valid ML-DSA-44 Signature** and **Simulate Tampered Signature** live against the permanently bound account `GDAYWOPT...K3ZOIXAW`.
+
+---
+
 **Dormouse** (from *dormant* + the hibernating mammal that wakes back up) is a prototype post-quantum recovery registry for dormant classic Stellar accounts (`G...`), implementing the **ZK proof-of-seed-ownership** option outlined in the Stellar Development Foundation's *Quantum Preparedness Update* (Dec 4, 2026) on **Stellar Protocol 30 (CAP-87)**.
 
 The legitimate owner proves in zero knowledge that they know the original 32-byte Ed25519 **seed** behind a classic Stellar `G...` address (not merely the Ed25519 private scalar recoverable by Shor's algorithm), proves possession of a new FIPS 204 **ML-DSA-44** keypair via Soroban's native CAP-87 host function, and binds `G-address -> ML-DSA-44 pubkey` in a Soroban Recovery Registry.
