@@ -223,3 +223,94 @@ fn main() -> Result<()> {
     println!("Wrote public recovery bundle to {}", out_path);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use risc0_zkvm::default_executor;
+
+    #[test]
+    fn test_guest_elf_journal_matches_compute_recovery_journal() {
+        // Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
+        // Source: https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md
+        let seed = decode_stellar_secret_seed(
+            "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN",
+        )
+        .expect("valid SEP-0005 test seed");
+
+        let input = RecoveryGuestInput {
+            seed,
+            ml_dsa_pubkey_hash: hash_ml_dsa_pubkey(&[0x42u8; pq_recovery_core::ML_DSA_44_PK_LEN]),
+            network_id: stellar_network_id("Test SDF Network ; September 2015"),
+            registry_id: stellar_registry_id(
+                "CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V",
+            ),
+            nonce: 0,
+        };
+
+        let expected = compute_recovery_journal(&input);
+        let env = ExecutorEnv::builder()
+            .write(&input)
+            .expect("serialize guest input")
+            .build()
+            .expect("build executor env");
+
+        let session = default_executor()
+            .execute(env, PQ_RECOVERY_GUEST_ELF)
+            .expect("execute RISC Zero guest ELF");
+
+        assert_eq!(session.journal.bytes.len(), pq_recovery_core::JOURNAL_LEN);
+        assert_eq!(
+            session.journal.bytes,
+            expected.to_bytes(),
+            "guest-committed journal must match pq_recovery_core::compute_recovery_journal byte-for-byte"
+        );
+        assert_eq!(
+            std::str::from_utf8(&session.journal.bytes[36..92]).unwrap(),
+            "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6"
+        );
+    }
+
+    #[test]
+    fn test_guest_elf_public_input_binding_sensitivity() {
+        // Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
+        let seed = decode_stellar_secret_seed(
+            "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN",
+        )
+        .unwrap();
+
+        let base = RecoveryGuestInput {
+            seed,
+            ml_dsa_pubkey_hash: [0x11u8; 32],
+            network_id: stellar_network_id("Test SDF Network ; September 2015"),
+            registry_id: stellar_registry_id(
+                "CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V",
+            ),
+            nonce: 0,
+        };
+
+        let run_guest = |inp: &RecoveryGuestInput| -> Vec<u8> {
+            let env = ExecutorEnv::builder().write(inp).unwrap().build().unwrap();
+            default_executor()
+                .execute(env, PQ_RECOVERY_GUEST_ELF)
+                .unwrap()
+                .journal
+                .bytes
+        };
+
+        let base_journal = run_guest(&base);
+        assert_eq!(base_journal, compute_recovery_journal(&base).to_bytes());
+
+        let mut next_nonce = base.clone();
+        next_nonce.nonce = 1;
+        let next_journal = run_guest(&next_nonce);
+        assert_eq!(next_journal, compute_recovery_journal(&next_nonce).to_bytes());
+        assert_ne!(base_journal, next_journal);
+
+        let mut swapped_pq = base.clone();
+        swapped_pq.ml_dsa_pubkey_hash[0] ^= 0xFF;
+        let swapped_journal = run_guest(&swapped_pq);
+        assert_eq!(swapped_journal, compute_recovery_journal(&swapped_pq).to_bytes());
+        assert_ne!(base_journal, swapped_journal);
+    }
+}

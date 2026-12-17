@@ -196,7 +196,12 @@ node --test scripts/prove-recovery.test.mjs
 
 # 4. Random @stellar/stellar-sdk keypair parity check
 node scripts/verify-stellar-sdk-parity.mjs
+
+# 5. RISC Zero zkVM host/guest ELF execution tests (Linux x86_64 or WSL2 Ubuntu with rzup; no Docker needed)
+cargo test --manifest-path zkvm/Cargo.toml
 ```
+
+> *Why `zkvm` is excluded from the root Cargo workspace:* `risc0-build` compiles the RISC-V guest ELF via `rzup` (Linux x86_64 / macOS arm64 only), so the root `Cargo.toml` excludes `zkvm` to keep `cargo test` portable on native Windows. On Linux/WSL2, `cargo test --manifest-path zkvm/Cargo.toml` executes the real compiled `PQ_RECOVERY_GUEST_ELF` inside `risc0_zkvm::default_executor()` and verifies byte-for-byte journal parity with `pq_recovery_core::compute_recovery_journal` (while full STARK + Groth16 proving is additionally verified end-to-end on Testnet).
 
 ---
 
