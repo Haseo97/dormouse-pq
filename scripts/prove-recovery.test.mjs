@@ -9,6 +9,8 @@ import {
 } from "./prove-recovery.mjs";
 
 test("SEP-0005 official Test Vector 1 (m/44'/148'/0') matches byte-for-byte", () => {
+  // Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
+  // Source: https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md
   const mnemonic = "illness spike retreat truth genius clock brain pass fit cave bargain toe";
   const kp = deriveSep5Keypair(mnemonic, 0);
   assert.equal(

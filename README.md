@@ -181,6 +181,8 @@ The CLI automatically refuses Mainnet passphrases and queries `https://horizon.s
 
 ## Running Tests
 
+> *Note on test keys:* Every Stellar `S...` seed and mnemonic appearing in unit tests (`crates/pq-recovery-core`, `contracts/recovery-registry`, `scripts/prove-recovery.test.mjs`) is an official public **SEP-0005 / SEP-0023 test vector** (not a real key).
+
 ```bash
 # 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry)
 cargo test --offline

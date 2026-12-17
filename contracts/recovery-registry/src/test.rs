@@ -12,8 +12,11 @@ use soroban_sdk::{contract, contracterror, contractimpl, Address, Bytes, BytesN,
 const TESTNET_PASSPHRASE: &str = "Test SDF Network ; September 2015";
 const MAINNET_PASSPHRASE: &str = "Public Global Stellar Network ; September 2015";
 
-const VICTIM_SECRET: &str = "SDJHRQF4GCMIIKAAAQ6IHY42X73FQFLHUULAPSKKD4DFDM7UXWWCRHBE";
-const VICTIM_G: &str = "GCZHXL5HXQX5ABDM26LHYRCQZ5OJFHLOPLZX47WEBP3V2PF5AVFK2A5D";
+// Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
+// Source: https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md
+const VICTIM_SECRET: &str = "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN";
+const VICTIM_G: &str = "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6";
+// Synthetic dummy seed for unit tests, not a real key.
 const ATTACKER_SEED: [u8; 32] = [0x99u8; 32];
 const PINNED_IMAGE_ID: [u8; 32] = [0xF4u8; 32];
 

@@ -300,9 +300,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_sep23_known_vector() {
-        let secret = "SDJHRQF4GCMIIKAAAQ6IHY42X73FQFLHUULAPSKKD4DFDM7UXWWCRHBE";
-        let expected_g = "GCZHXL5HXQX5ABDM26LHYRCQZ5OJFHLOPLZX47WEBP3V2PF5AVFK2A5D";
+    fn test_sep23_and_sep5_known_vectors() {
+        // Public SEP-0023 Test Vector 1 (non-multiplexed Ed25519 account), not a real key.
+        // Source: https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0023.md
+        let sep23_g = "GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ";
+        let sep23_raw_pk: [u8; 32] = [
+            0x3f, 0x0c, 0x34, 0xbf, 0x93, 0xad, 0x0d, 0x99, 0x71, 0xd0, 0x4c, 0xcc, 0x90, 0xf7,
+            0x05, 0x51, 0x1c, 0x83, 0x8a, 0xad, 0x97, 0x34, 0xa4, 0xa2, 0xfb, 0x0d, 0x7a, 0x03,
+            0xfc, 0x7f, 0xe8, 0x9a,
+        ];
+        assert_eq!(decode_stellar_g_address(sep23_g).unwrap(), sep23_raw_pk);
+        assert_eq!(
+            core::str::from_utf8(&encode_stellar_g_address(&sep23_raw_pk)).unwrap(),
+            sep23_g
+        );
+
+        // Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
+        // Source: https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md
+        let secret = "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN";
+        let expected_g = "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6";
 
         let seed = decode_stellar_secret_seed(secret).expect("valid secret");
         assert_eq!(
@@ -318,8 +334,9 @@ mod tests {
 
     #[test]
     fn test_recovery_journal_determinism_and_binding() {
+        // Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
         let seed = decode_stellar_secret_seed(
-            "SDJHRQF4GCMIIKAAAQ6IHY42X73FQFLHUULAPSKKD4DFDM7UXWWCRHBE",
+            "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN",
         )
         .unwrap();
         let network_id = stellar_network_id("Test SDF Network ; September 2015");
@@ -336,7 +353,7 @@ mod tests {
         let journal = compute_recovery_journal(&input);
         assert_eq!(
             journal.g_address_str(),
-            "GCZHXL5HXQX5ABDM26LHYRCQZ5OJFHLOPLZX47WEBP3V2PF5AVFK2A5D"
+            "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6"
         );
         assert_eq!(journal.to_bytes().len(), JOURNAL_LEN);
 
