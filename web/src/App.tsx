@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import demoBundleJson from "@demo/testnet-demo-bundle.json";
 import {
   EXPLORER_CONTRACT_BASE,
@@ -145,6 +145,7 @@ export default function App() {
   const [pqVerifyTampered, setPqVerifyTampered] = useState<SimulationOutcome | null>(null);
 
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+  const executionOutputRef = useRef<HTMLDivElement | null>(null);
 
   const refreshStatus = useCallback(async (target: RecoveryBundle) => {
     setStatusLoading(true);
@@ -168,7 +169,10 @@ export default function App() {
   const nonceMatchesBundle = status !== null && status.nonce === bundle.nonce;
   const bundleAlreadyConsumed = status !== null && status.nonce > bundle.nonce;
 
-  async function handleSimulate() {
+  async function handleSimulate(options?: { scrollToOutput?: boolean }) {
+    if (options?.scrollToOutput) {
+      executionOutputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     setSimLoading(true);
     setSimResult(null);
     const out = await simulateRegisterRecovery(bundle);
@@ -345,7 +349,7 @@ export default function App() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={handleSimulate}
+                onClick={() => handleSimulate({ scrollToOutput: true })}
                 disabled={simLoading}
               >
                 {simLoading ? "Simulating via Testnet RPC..." : "Simulate on Testnet"}
@@ -520,10 +524,14 @@ export default function App() {
             </div>
 
             {/* Right: Simulation / Submission Output */}
-            <div className="card">
+            <div id="execution-output" ref={executionOutputRef} className="card">
               <div className="card-header">
                 <h2>Execution Output</h2>
-                {submitResult?.ok ? (
+                {simLoading ? (
+                  <span className="badge b-sim mono">
+                    <span className="pulse" /> SIMULATING ON TESTNET...
+                  </span>
+                ) : submitResult?.ok ? (
                   <span className="badge b-ok mono">RECORDED ON TESTNET</span>
                 ) : simResult?.ok ? (
                   <span className="badge b-sim mono">SIMULATION · NONCE UNCHANGED</span>
@@ -544,7 +552,7 @@ export default function App() {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={handleSimulate}
+                  onClick={() => handleSimulate()}
                   disabled={simLoading}
                 >
                   {simLoading ? "Running simulateTransaction..." : "Simulate on Testnet"}
@@ -570,6 +578,21 @@ export default function App() {
                       : "Submit for real (Friendbot Fee-Payer)"}
                 </button>
               </div>
+
+              {simLoading && (
+                <div className="callout callout-sim loading-banner" style={{ marginBottom: 12 }}>
+                  <div className="callout-head mono">
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <span className="pulse" /> SIMULATING ON STELLAR TESTNET RPC...
+                    </span>
+                  </div>
+                  <div className="small">
+                    Running live <span className="mono">simulateTransaction</span> for{" "}
+                    <span className="mono">register_recovery</span> (CAP-87 ML-DSA-44 + RISC Zero
+                    Groth16 verification, read-only).
+                  </div>
+                </div>
+              )}
 
               {simResult && (
                 <div
@@ -656,7 +679,7 @@ export default function App() {
                 </div>
               )}
 
-              {!simResult && !submitResult && !replayDemoResult && (
+              {!simLoading && !simResult && !submitResult && !replayDemoResult && (
                 <div className="vault-box mono small muted">
                   Click <strong>Simulate on Testnet</strong> to verify the demo bundle&apos;s
                   Groth16 proof and ML-DSA-44 signature directly against Stellar Testnet RPC

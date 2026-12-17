@@ -628,8 +628,29 @@ a:hover {
   font-size: 12.5px;
 }
 
+#execution-output {
+  scroll-margin-top: 88px;
+}
+
+.loading-banner {
+  animation: pulseBorder 1.4s ease-in-out infinite;
+}
+
+@keyframes pulseBorder {
+  0%,
+  100% {
+    border-color: rgba(45, 212, 191, 0.35);
+  }
+  50% {
+    border-color: rgba(45, 212, 191, 0.85);
+  }
+}
+
 /* Mobile Responsive Support */
 @media (max-width: 640px) {
+  #execution-output {
+    scroll-margin-top: 16px;
+  }
   .topbar {
     position: static;
     padding: 12px 14px;
