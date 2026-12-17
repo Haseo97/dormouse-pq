@@ -24,6 +24,7 @@ import {
 } from "./lib/soroban";
 
 const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
+const RECORDED_REGISTER_TX = RECORDED_TESTNET_TXS[0];
 
 interface AttackSpec {
   id: AttackId;
@@ -120,6 +121,7 @@ function DormouseLogo({ size = 38 }: { size?: number }) {
 
 export default function App() {
   const [bundle, setBundle] = useState<RecoveryBundle>(DEMO_BUNDLE);
+  const [isOfficialDemoBundle, setIsOfficialDemoBundle] = useState<boolean>(true);
   const [bundleLabel, setBundleLabel] = useState<string>(
     "demo/testnet-demo-bundle.json (Demo Data)"
   );
@@ -166,8 +168,17 @@ export default function App() {
     refreshStatus(bundle);
   }, [bundle, refreshStatus]);
 
+  const isProtectedOfficialDemo =
+    isOfficialDemoBundle || bundle.stellar_g_address === DEMO_BUNDLE.stellar_g_address;
   const nonceMatchesBundle = status !== null && status.nonce === bundle.nonce;
   const bundleAlreadyConsumed = status !== null && status.nonce > bundle.nonce;
+  const submitBlockedForOfficialDemo = isProtectedOfficialDemo && !bundleAlreadyConsumed;
+  const recordedTxForBundle =
+    RECORDED_TESTNET_TXS.find(
+      (tx) =>
+        tx.id === "v2-register" &&
+        tx.accountOrContract === bundle.stellar_g_address
+    ) ?? RECORDED_REGISTER_TX;
 
   async function handleSimulate(options?: { scrollToOutput?: boolean }) {
     if (options?.scrollToOutput) {
@@ -180,13 +191,20 @@ export default function App() {
     setSimLoading(false);
   }
 
-  async function handleSubmitOrReplay() {
+  async function handleSubmitOrReplay(options?: { scrollToOutput?: boolean }) {
     if (bundleAlreadyConsumed) {
+      if (options?.scrollToOutput) {
+        executionOutputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
       setSimLoading(true);
       setReplayDemoResult(null);
       const out = await simulateRegisterRecovery(bundle);
       setReplayDemoResult(out);
       setSimLoading(false);
+      return;
+    }
+
+    if (isProtectedOfficialDemo) {
       return;
     }
 
@@ -271,12 +289,22 @@ export default function App() {
             throw new Error(`Required field "${k}" is missing from the bundle file.`);
           }
         }
+        const matchesOfficialDemo =
+          parsed.stellar_g_address === DEMO_BUNDLE.stellar_g_address;
         setBundle(parsed);
-        setBundleLabel(`${file.name} (Uploaded Bundle)`);
+        setIsOfficialDemoBundle(matchesOfficialDemo);
+        setBundleLabel(
+          matchesOfficialDemo
+            ? `${file.name} (Official Demo Bundle · Protected)`
+            : `${file.name} (Uploaded Bundle)`
+        );
         setSimResult(null);
         setSubmitResult(null);
         setReplayDemoResult(null);
         setAttackResults({});
+        setPqTargetMode("recorded");
+        setPqVerifyValid(null);
+        setPqVerifyTampered(null);
       } catch (err) {
         setUploadError(err instanceof Error ? err.message : "Invalid recovery bundle JSON file.");
       }
@@ -361,20 +389,38 @@ export default function App() {
                     ? "btn btn-danger mono"
                     : "btn btn-secondary mono"
                 }
-                onClick={handleSubmitOrReplay}
+                onClick={() => handleSubmitOrReplay({ scrollToOutput: true })}
                 disabled={
                   submitLoading ||
                   statusLoading ||
+                  submitBlockedForOfficialDemo ||
                   (!nonceMatchesBundle && !bundleAlreadyConsumed)
+                }
+                title={
+                  submitBlockedForOfficialDemo
+                    ? "Disabled for the official demo bundle so nonce 0 stays unspent. See the recorded live transaction in Section 04, or upload your own bundle."
+                    : undefined
                 }
               >
                 {submitLoading
                   ? "Submitting TX to Testnet..."
                   : bundleAlreadyConsumed
                     ? "Test Replay Attack (Expect #13)"
-                    : `Submit for real [nonce=${bundle.nonce}]`}
+                    : submitBlockedForOfficialDemo
+                      ? "Submit for real (Demo Protected)"
+                      : `Submit for real [nonce=${bundle.nonce}]`}
               </button>
             </div>
+            {submitBlockedForOfficialDemo && (
+              <p className="demo-protect-note small muted">
+                <strong>Official demo bundle protected:</strong>{" "}
+                <span className="mono">Submit for real</span> is disabled for the shared demo
+                bundle so <span className="mono">nonce=0</span> stays unspent for simulations. A
+                real on-chain transaction is already recorded in{" "}
+                <a href="#recorded-transactions">Section 04</a> — upload your own bundle to submit
+                for real.
+              </p>
+            )}
           </div>
 
           <div className="vault-box mono">
@@ -435,8 +481,10 @@ export default function App() {
                   <h2>Loaded Recovery Bundle</h2>
                   <div className="small muted mono">{bundleLabel}</div>
                 </div>
-                {bundle.demo_only ? (
-                  <span className="badge b-warn mono">DEMO DATA ONLY</span>
+                {isProtectedOfficialDemo ? (
+                  <span className="badge b-warn mono">OFFICIAL DEMO · PROTECTED</span>
+                ) : bundle.demo_only ? (
+                  <span className="badge b-warn mono">DEMO BUNDLE · UPLOADED</span>
                 ) : (
                   <span className="badge b-sim mono">USER BUNDLE</span>
                 )}
@@ -498,11 +546,15 @@ export default function App() {
                   className="btn btn-secondary btn-sm mono"
                   onClick={() => {
                     setBundle(DEMO_BUNDLE);
+                    setIsOfficialDemoBundle(true);
                     setBundleLabel("demo/testnet-demo-bundle.json (Demo Data)");
                     setSimResult(null);
                     setSubmitResult(null);
                     setReplayDemoResult(null);
                     setAttackResults({});
+                    setPqTargetMode("recorded");
+                    setPqVerifyValid(null);
+                    setPqVerifyTampered(null);
                   }}
                 >
                   Reset Demo Bundle
@@ -533,6 +585,8 @@ export default function App() {
                   </span>
                 ) : submitResult?.ok ? (
                   <span className="badge b-ok mono">RECORDED ON TESTNET</span>
+                ) : bundleAlreadyConsumed ? (
+                  <span className="badge b-warn mono">NONCE CONSUMED · READ-ONLY</span>
                 ) : simResult?.ok ? (
                   <span className="badge b-sim mono">SIMULATION · NONCE UNCHANGED</span>
                 ) : (
@@ -544,8 +598,9 @@ export default function App() {
                 <strong>Simulate</strong> runs a live{" "}
                 <span className="mono">simulateTransaction</span> against Stellar Testnet RPC
                 without changing state or nonce (repeatable anytime).{" "}
-                <strong>Submit for real</strong> broadcasts a permanent transaction to Testnet and
-                increments the nonce <span className="mono">0 → 1</span>.
+                <strong>Submit for real</strong> is disabled for the official demo bundle (already
+                recorded in <a href="#recorded-transactions">Section 04</a>) and enabled for your own
+                uploaded bundle.
               </p>
 
               <div className="btn-row" style={{ marginBottom: 16 }}>
@@ -564,20 +619,76 @@ export default function App() {
                       ? "btn btn-danger btn-sm mono"
                       : "btn btn-secondary btn-sm mono"
                   }
-                  onClick={handleSubmitOrReplay}
+                  onClick={() => handleSubmitOrReplay()}
                   disabled={
                     submitLoading ||
                     statusLoading ||
+                    submitBlockedForOfficialDemo ||
                     (!nonceMatchesBundle && !bundleAlreadyConsumed)
+                  }
+                  title={
+                    submitBlockedForOfficialDemo
+                      ? "Disabled for the official demo bundle so nonce 0 stays unspent. See Section 04 for the recorded transaction, or upload your own bundle."
+                      : undefined
                   }
                 >
                   {submitLoading
                     ? "Funding Friendbot & Sending..."
                     : bundleAlreadyConsumed
                       ? "Test Replay Attack (#13)"
-                      : "Submit for real (Friendbot Fee-Payer)"}
+                      : submitBlockedForOfficialDemo
+                        ? "Submit disabled (Official Demo)"
+                        : "Submit for real (Friendbot Fee-Payer)"}
                 </button>
               </div>
+
+              {submitBlockedForOfficialDemo && (
+                <div className="callout callout-warn small" style={{ marginBottom: 12 }}>
+                  <strong>Official Demo Protected:</strong>{" "}
+                  <span className="mono">Submit for real</span> is disabled for the official demo
+                  bundle so <span className="mono">nonce=0</span> stays unspent for every reviewer.
+                  A live <span className="mono">register_recovery</span> transaction is already
+                  recorded in <a href="#recorded-transactions">Section 04</a> (
+                  <a
+                    href={`${EXPLORER_TX_BASE}${RECORDED_REGISTER_TX.txHash}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    TX {shortMiddle(RECORDED_REGISTER_TX.txHash, 8, 6)} ↗
+                  </a>
+                  ). Upload your own CLI-generated bundle to enable real submission.
+                </div>
+              )}
+
+              {bundleAlreadyConsumed && status && (
+                <div className="callout callout-warn" style={{ marginBottom: 12 }}>
+                  <div className="callout-head mono">
+                    <span>
+                      NONCE ALREADY CONSUMED (ON-CHAIN {status.nonce} &gt; BUNDLE {bundle.nonce})
+                    </span>
+                  </div>
+                  <div className="small">
+                    {isProtectedOfficialDemo || bundle.demo_only
+                      ? "This demo bundle has already been submitted on Testnet (nonce consumed). See the recorded transaction below, or upload your own bundle."
+                      : "This bundle has already been submitted on Testnet (nonce consumed). See the recorded transaction below, or upload a fresh bundle with an unspent nonce."}
+                  </div>
+                  <div className="callout-links mono small">
+                    <a href="#recorded-transactions">View recorded transaction in Section 04 ↓</a>
+                    <a
+                      href={`${EXPLORER_TX_BASE}${recordedTxForBundle.txHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Stellar Expert TX {shortMiddle(recordedTxForBundle.txHash, 8, 6)} ↗
+                    </a>
+                  </div>
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    Attack rejection tests (Section 02) and post-recovery{" "}
+                    <span className="mono">verify_bound_signature</span> (Section 03) remain fully
+                    runnable below.
+                  </div>
+                </div>
+              )}
 
               {simLoading && (
                 <div className="callout callout-sim loading-banner" style={{ marginBottom: 12 }}>
@@ -681,9 +792,20 @@ export default function App() {
 
               {!simLoading && !simResult && !submitResult && !replayDemoResult && (
                 <div className="vault-box mono small muted">
-                  Click <strong>Simulate on Testnet</strong> to verify the demo bundle&apos;s
-                  Groth16 proof and ML-DSA-44 signature directly against Stellar Testnet RPC
-                  (read-only, nonce unchanged).
+                  {bundleAlreadyConsumed ? (
+                    <>
+                      Click <strong>Simulate on Testnet</strong> or{" "}
+                      <strong>Test Replay Attack (#13)</strong> to observe the contract&apos;s live
+                      replay rejection (<span className="mono">Error #13 · NONCE_MISMATCH</span>) on
+                      Stellar Testnet RPC.
+                    </>
+                  ) : (
+                    <>
+                      Click <strong>Simulate on Testnet</strong> to verify the bundle&apos;s Groth16
+                      proof and ML-DSA-44 signature directly against Stellar Testnet RPC (read-only,
+                      nonce unchanged).
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -889,7 +1011,7 @@ export default function App() {
         </section>
 
         {/* SECTION 4: RECORDED ON-CHAIN EVIDENCE */}
-        <section>
+        <section id="recorded-transactions">
           <div className="section-head mono">
             04 · Recorded Stellar Testnet Transactions (Permanent On-Chain Proof)
           </div>

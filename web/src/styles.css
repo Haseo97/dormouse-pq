@@ -255,6 +255,18 @@ a:hover {
   color: #FCD34D;
 }
 
+.callout-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 8px;
+}
+
+.demo-protect-note {
+  margin-top: 10px;
+  line-height: 1.5;
+}
+
 .callout-err {
   background: var(--err-dim);
   border: 1px solid rgba(248, 113, 113, 0.35);
@@ -628,7 +640,8 @@ a:hover {
   font-size: 12.5px;
 }
 
-#execution-output {
+#execution-output,
+#recorded-transactions {
   scroll-margin-top: 88px;
 }
 
@@ -671,7 +684,8 @@ a:hover {
 
 /* Mobile Responsive Support */
 @media (max-width: 640px) {
-  #execution-output {
+  #execution-output,
+  #recorded-transactions {
     scroll-margin-top: 16px;
   }
   .topbar {
