@@ -215,3 +215,9 @@ cargo test --manifest-path zkvm/Cargo.toml
   - *How Dormouse differs:* `stellar-pq` solves **proactive smart-account authorization** (`C...` contract accounts) using pure-WASM Falcon-512 for users who migrate before Q-Day; **Dormouse** solves **dormant classic account (`G...`) recovery** using a ZK proof of Ed25519 seed ownership (`SHA-512` preimage) paired with **Protocol 30 native CAP-87 ML-DSA-44** host verification. The two approaches are complementary.
 - **[NethermindEth/stellar-risc0-verifier](https://github.com/NethermindEth/stellar-risc0-verifier):** Reference Soroban BN254 Groth16 verifier and versioned router architecture for RISC Zero receipts.
 - **[RISC Zero zkVM](https://github.com/risc0/risc0):** RISC-V STARK zkVM (`v3.2.0`) with Groth16 shrink-wrap prover.
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE). Copyright (c) 2026 Haseo (`Haseo97`).
