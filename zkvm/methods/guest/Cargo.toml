@@ -7,7 +7,7 @@ edition = "2021"
 
 [dependencies]
 pq-recovery-core = { path = "../../../crates/pq-recovery-core", default-features = false }
-risc0-zkvm = { version = "3.0.4", default-features = false, features = ["std"] }
+risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["std"] }
 
 # Optional RISC Zero precompile acceleration for SHA-2 / curve25519-dalek can be
 # added via [patch.crates-io] once benchmarked on Linux x86_64.

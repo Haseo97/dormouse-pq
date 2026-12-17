@@ -10,6 +10,5 @@ bytemuck = "1.14"
 hex = "0.4.3"
 pq-recovery-core = { path = "../../crates/pq-recovery-core" }
 pq-recovery-methods = { path = "../methods" }
-risc0-ethereum-contracts = "^3.0"
-risc0-zkvm = { version = "3.0.4", features = ["prove"] }
+risc0-zkvm = { version = "=3.2.0", features = ["prove"] }
 sha2 = "0.10.8"
