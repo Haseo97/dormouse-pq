@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { Keypair } from "@stellar/stellar-sdk";
 import { deriveSep5Keypair } from "./sep5.mjs";
@@ -120,6 +121,7 @@ Options:
   --registry <C...>            Soroban RecoveryRegistry address (default: ${DEFAULT_TESTNET_REGISTRY})
   --nonce <n>                  Target account nonce (default: 0)
   --out <path>                 Output JSON bundle path (default: recovery-bundle.json)
+  --prover-bin <path>          Path to built pq-recovery-host binary (default: <repo>/zkvm/target/release/pq-recovery-host)
   --wsl-distro <name>          WSL2 distro name on Windows (default: Ubuntu)
   --allow-offline-check        Allow running if Mainnet Horizon safety check cannot connect
 `);
@@ -191,13 +193,38 @@ async function main() {
     OUTPUT_BUNDLE_PATH: os.platform() === "win32" ? toWslPath(outAbs) : outAbs,
   };
 
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const defaultProverHostPath = path.join(
+    repoRoot,
+    "zkvm",
+    "target",
+    "release",
+    "pq-recovery-host"
+  );
+
   console.error("Starting local RISC Zero v3.2.0 STARK + Groth16 prover...");
 
   let proc;
   if (os.platform() === "win32") {
     // Pass secrets via env inside WSL2 without echoing them on command line args
     const wslEnvList = Object.keys(envVars).join(":");
-    const proverCmd = opts.proverBin || "$HOME/pq-spike-work/zkvm/target/release/pq-recovery-host";
+    let proverWslPath;
+    if (opts.proverBin) {
+      proverWslPath = /^[A-Za-z]:[\\/]/.test(opts.proverBin)
+        ? toWslPath(opts.proverBin)
+        : opts.proverBin;
+    } else {
+      if (!fs.existsSync(defaultProverHostPath)) {
+        throw new Error(
+          `Built prover binary not found at ${defaultProverHostPath}.\n` +
+            `Build it inside WSL2 with:\n` +
+            `  cargo build --release --manifest-path zkvm/Cargo.toml\n` +
+            `Or pass a custom WSL/Linux binary path with --prover-bin <path>.`
+        );
+      }
+      proverWslPath = toWslPath(defaultProverHostPath);
+    }
+    const escapedProver = `'${proverWslPath.replace(/'/g, `'\\''`)}'`;
     proc = spawnSync(
       "wsl",
       [
@@ -206,7 +233,10 @@ async function main() {
         "--",
         "bash",
         "-lc",
-        `export PATH="$HOME/.cargo/bin:$HOME/.risc0/bin:$PATH"; exec ${proverCmd}`,
+        `export PATH="$HOME/.cargo/bin:$HOME/.risc0/bin:$PATH"; ` +
+          `if [ ! -x ${escapedProver} ]; then ` +
+          `echo "ERROR: Prover binary not found or not executable at ${proverWslPath}. Build it with 'cargo build --release --manifest-path zkvm/Cargo.toml' or pass --prover-bin <path>." >&2; exit 1; fi; ` +
+          `exec ${escapedProver}`,
       ],
       {
         stdio: "inherit",
@@ -218,8 +248,15 @@ async function main() {
       }
     );
   } else {
-    const proverBin =
-      opts.proverBin || path.resolve(path.dirname(new URL(import.meta.url).pathname), "../zkvm/target/release/pq-recovery-host");
+    const proverBin = opts.proverBin ? path.resolve(opts.proverBin) : defaultProverHostPath;
+    if (!fs.existsSync(proverBin)) {
+      throw new Error(
+        `Built prover binary not found at ${proverBin}.\n` +
+          `Build it with:\n` +
+          `  cargo build --release --manifest-path zkvm/Cargo.toml\n` +
+          `Or pass a custom binary path with --prover-bin <path>.`
+      );
+    }
     proc = spawnSync(proverBin, [], {
       stdio: "inherit",
       env: { ...process.env, ...envVars },

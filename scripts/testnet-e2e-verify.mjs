@@ -3,12 +3,27 @@ import { spawnSync } from "node:child_process";
 import { xdr } from "@stellar/stellar-sdk";
 import { mapSorobanRecoveryError } from "../client/src/errors.ts";
 
-const bundlePath = process.argv[2];
-const sourceAlias = process.argv[3] || "pq-spike";
-const simulateOnly = process.argv.includes("--simulate-only");
-if (!bundlePath) {
+const args = process.argv.slice(2);
+const simulateOnly = args.includes("--simulate-only");
+const positional = args.filter((a) => !a.startsWith("--"));
+const bundlePath = positional[0];
+const sourceAlias = positional[1];
+
+if (!bundlePath || !sourceAlias) {
   console.error(
-    "Usage: node scripts/testnet-e2e-verify.mjs <recovery-bundle.json> [source-alias] [--simulate-only]"
+    [
+      "Error: Both <recovery-bundle.json> and <your-testnet-identity> are required.",
+      "",
+      "Usage:",
+      "  node scripts/testnet-e2e-verify.mjs <recovery-bundle.json> <your-testnet-identity> [--simulate-only]",
+      "",
+      "Create and fund a disposable Stellar Testnet identity first (Stellar CLI):",
+      "  stellar keys generate demo-judge --network testnet --fund",
+      "  node scripts/testnet-e2e-verify.mjs demo/testnet-demo-bundle.json demo-judge --simulate-only",
+      "",
+      "Or verify live in your browser with zero CLI identity setup:",
+      "  https://dormouse-pq.vercel.app",
+    ].join("\n")
   );
   process.exit(1);
 }

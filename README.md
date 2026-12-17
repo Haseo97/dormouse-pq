@@ -175,15 +175,20 @@ In the web demo you can:
 - Run all **7 live Testnet attack checks** (front-running `#10`, replay `#13`, account spoofing `#9`, cross-network `#11`, cross-registry `#12`, CAP-87 corrupt ML-DSA sig, tampered Groth16 seal `#2`).
 - Test post-recovery **`verify_bound_signature`** (CAP-87 ML-DSA-44) live against recorded Testnet binding `GDAYWOPT...K3ZOIXAW` (or any newly bound uploaded bundle).
 
-Or verify the demo bundle from the CLI without consuming its nonce:
+Or verify the demo bundle from the CLI without consuming its nonce (judges do **not** need a CLI identity if using the web demo at https://dormouse-pq.vercel.app above; for CLI verification, create a funded Testnet identity via Stellar CLI first):
 
 ```bash
-node scripts/testnet-e2e-verify.mjs demo/testnet-demo-bundle.json pq-spike --simulate-only
+# 1. Create and fund a disposable Stellar Testnet identity (replace `demo-judge` with any alias)
+stellar keys generate demo-judge --network testnet --fund
+
+# 2. Install script dependencies and run live simulation + attack checks (nonce=0 stays unspent)
+npm --prefix scripts install
+node scripts/testnet-e2e-verify.mjs demo/testnet-demo-bundle.json demo-judge --simulate-only
 ```
 
 ### Path 2 — Generate Your Own Recovery Proof Locally (One-Command CLI)
 
-Requires Linux x86_64 or Windows + WSL2 Ubuntu with `rzup` (`v3.2.0`), Docker Engine, and built `pq-recovery-host`:
+Requires Linux x86_64 or Windows + WSL2 Ubuntu with `rzup` (`v3.2.0`), Docker Engine, and built `pq-recovery-host` (`cargo build --release --manifest-path zkvm/Cargo.toml`):
 
 ```bash
 # From a disposable Testnet Ed25519 secret seed (S...)
@@ -194,9 +199,12 @@ node scripts/prove-recovery.mjs --mnemonic "word1 ... word12" --account-index 0 
 
 # Generate a fresh disposable random Testnet demo bundle
 node scripts/prove-recovery.mjs --random-demo --out demo/testnet-demo-bundle.json
+
+# If pq-recovery-host was built in a custom location / WSL native filesystem, pass --prover-bin
+node scripts/prove-recovery.mjs --random-demo --prover-bin /path/to/pq-recovery-host --out my-recovery-bundle.json
 ```
 
-The CLI automatically refuses Mainnet passphrases and queries `https://horizon.stellar.org/accounts/<G>` (sending only the public `G...` address, never the seed/mnemonic) to block funded Mainnet accounts before invoking the prover. Pass `--allow-offline-check` only in a strictly offline environment with a known disposable Testnet seed.
+By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/pq-recovery-host` (converted to a WSL path automatically on Windows) and exits with build instructions if not found; pass `--prover-bin <path>` to override it. The CLI automatically refuses Mainnet passphrases and queries `https://horizon.stellar.org/accounts/<G>` (sending only the public `G...` address, never the seed/mnemonic) to block funded Mainnet accounts before invoking the prover. Pass `--allow-offline-check` only in a strictly offline environment with a known disposable Testnet seed.
 
 ---
 
@@ -216,11 +224,13 @@ The CLI automatically refuses Mainnet passphrases and queries `https://horizon.s
 
 ## Running Tests
 
+> *Prerequisites:* **Node.js `>= 22.18.0`** (LTS) or **`>= 23.6.0`**, where native [TypeScript type stripping](https://nodejs.org/api/typescript.html) is enabled by default for running `client/src/errors.test.ts` and `scripts/testnet-e2e-verify.mjs` directly (on Node.js `22.6.0–22.17.x`, pass `--experimental-strip-types`).
+>
 > *Note on test keys:* Every Stellar `S...` seed and mnemonic appearing in unit tests (`crates/pq-recovery-core`, `contracts/recovery-registry`, `scripts/prove-recovery.test.mjs`) is an official public **SEP-0005 / SEP-0023 test vector** (not a real key).
 
 ```bash
 # 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry)
-cargo test --offline
+cargo test
 
 # 2. TypeScript client error mapper
 node --test client/src/errors.test.ts
