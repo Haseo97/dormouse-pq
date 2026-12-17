@@ -1,0 +1,16 @@
+[package]
+name = "ml-dsa-spike"
+version = "0.1.0"
+edition = "2021"
+description = "Checkpoint 1d minimal spike: Soroban Protocol 30 (CAP-87) ML-DSA-44 on-chain verification"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+fips204 = "0.5.1"
+hex = "0.4.3"

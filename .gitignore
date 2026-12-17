@@ -1,0 +1,8 @@
+target/
+zkvm/target/
+node_modules/
+test_snapshots/
+.env
+*.wasm
+proof.txt
+!docs/
