@@ -576,15 +576,7 @@ export default function App() {
                   className={`callout ${simResult.ok ? "callout-sim" : "callout-err"}`}
                   style={{ marginBottom: 12 }}
                 >
-                  <div
-                    className="mono"
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      marginBottom: 8,
-                      fontWeight: 700,
-                    }}
-                  >
+                  <div className="callout-head mono">
                     <span>
                       {simResult.ok
                         ? "SIMULATION PASSED (READ-ONLY — NONCE UNCHANGED)"
@@ -631,7 +623,7 @@ export default function App() {
                       <div style={{ fontWeight: 700, marginBottom: 6 }}>
                         RECORDED ON TESTNET · LEDGER {submitResult.ledger}
                       </div>
-                      <div>
+                      <div className="mono-wrap">
                         TX:{" "}
                         <a
                           href={`${EXPLORER_TX_BASE}${submitResult.txHash}`}
@@ -936,15 +928,7 @@ export default function App() {
                 # 3. Upload the resulting my-bundle.json above to simulate or submit on Testnet
               </span>
             </pre>
-            <div
-              style={{
-                padding: "10px 20px",
-                borderTop: "1px solid var(--border)",
-                display: "flex",
-                gap: 10,
-                flexWrap: "wrap",
-              }}
-            >
+            <div className="term-actions">
               <button
                 type="button"
                 className="btn btn-secondary btn-sm mono"
