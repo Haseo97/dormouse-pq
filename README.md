@@ -61,6 +61,19 @@ Measured directly from SDF's public BigQuery **Hubble** dataset (`` `crypto-stel
 
 ---
 
+## Who Adopts This
+
+- **Wallets using SEP-5 mnemonics:** Any wallet implementing SEP-0005 (`BIP-39` + `SLIP-10 m/44'/148'/x'`) can expose a local **"Generate recovery proof"** feature so returning users prove seed ownership on-device without transmitting their mnemonic.
+- **Holders of raw `S...` secret keys (exchanges, custodians, legacy cold wallets):** Dormouse's CLI (`scripts/prove-recovery.mjs`) accepts `--seed S...` directly — no mnemonic is required because a Stellar SEP-23 `S...` secret key **is** the 32-byte Ed25519 seed whose SHA-512 preimage is proven inside the zkVM.
+- **Heirs holding legacy mnemonics or `S...` backups:** Beneficiaries who inherit an original mnemonic or `S...` key backup for a long-dormant account can generate a recovery bundle offline and bind a fresh ML-DSA-44 key.
+- **Stellar Development Foundation (SDF) & protocol community:** Provides a runnable Soroban reference implementation and measured resource profile for the community design discussion on dormant account recovery planned in SDF's [Quantum Preparedness Update](https://stellar.org/blog/foundation-news/stellars-quantum-preparedness-update).
+
+### On-Chain Cost
+- **Recorded Testnet `register_recovery` fee:** **`963,404` stroops (≈ `0.0963 XLM`)** on Stellar Testnet (TX [`2b7fc90c...`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675), including `37,154,252` CPU instructions and 500k-ledger persistent rent for the 1,312-byte ML-DSA-44 public key).
+- **Mainnet note:** Actual Mainnet fees depend on live network fee configuration and state rent parameters.
+
+---
+
 ## Mandatory Security & Honesty Limitations
 
 > **NEVER USE A REAL STELLAR MAINNET SEED OR MNEMONIC WITH THIS PROTOTYPE.**  
