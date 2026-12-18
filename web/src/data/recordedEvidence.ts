@@ -32,7 +32,7 @@ export const RECORDED_TESTNET_TXS: RecordedTxItem[] = [
     ledger: 6293375,
     cpuInsns: "37,154,252",
     feeStroops: "963,404 (0.09634 XLM)",
-    note: "Full pre-checks + CAP-87 ML-DSA-44 challenge + RISC Zero v3.2.0 Groth16 verify + 500k-ledger rent; nonce 0 -> 1.",
+    note: "Full pre-checks + CAP-87 ML-DSA-44 challenge + RISC Zero v3.2.0 Groth16 verify + persistent write & rent at network default TTL (~120,960 ledgers; contract extend_ttl(100_000, 500_000) tops up only below 100k); nonce 0 -> 1.",
   },
   {
     id: "v2-verify-sig",

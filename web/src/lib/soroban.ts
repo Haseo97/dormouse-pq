@@ -384,7 +384,7 @@ export async function simulateVerifyBoundSignature(params: {
 
 /**
  * Submits `register_recovery` for real on Stellar Testnet using a freshly generated,
- * Friendbot-funded ephemeral Testnet fee-payer account (no Freighter required because
+ * Friendbot-funded ephemeral Testnet fee-payer account (no browser wallet required because
  * the ZK seed proof + ML-DSA-44 signature is the sole authorization).
  */
 export async function submitRegisterRecoveryWithEphemeralTestnetPayer(

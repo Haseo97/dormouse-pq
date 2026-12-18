@@ -25,8 +25,8 @@ Network: Stellar Testnet (`Test SDF Network ; September 2015`, Protocol 30 / `st
 - **2. Live `register_recovery` (CAP-87 ML-DSA-44 challenge + RISC Zero `v3.2.0` Groth16 + binding + nonce `0 -> 1` + `RecoveryBound` event):**
   - TX: `0002a12b6378fc27800e77f72abd529f0e4fa723a03997c5f685a39874cec494` (Ledger `6292899`, `SUCCESS`)
   - Metered CPU instructions: **`37,107,074`** (~37.1% of 100M Soroban tx limit)
-  - Persistent storage write: `2,328 bytes` (500,000-ledger TTL rent)
-  - Final Fee Charged: **`959,066 stroops`** (`0.0959 XLM`, dominated by 500k-ledger persistent rent for the 1312B ML-DSA-44 public key)
+  - Persistent storage write: `2,328 bytes` (network default persistent TTL ~120,960 ledgers; the contract's `extend_ttl(100_000, 500_000)` tops up only once remaining TTL drops below 100,000 ledgers)
+  - Final Fee Charged: **`959,066 stroops`** (`0.0959 XLM`, incl. persistent write + rent for the 1312B ML-DSA-44 public key at the network default TTL; entries are kept alive via `scripts/extend-ttl.mjs`)
 - **3. Live post-recovery PQ action authentication (`verify_bound_signature`):**
   - TX: `c657a2e183723c1d3622098b286e74bd8f631a519eea47732af80c7190e93d0f` (Ledger `6292901`, `SUCCESS`, returned `true`)
   - Metered CPU instructions: **`2,344,137`** (~2.3% of 100M limit)

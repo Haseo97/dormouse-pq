@@ -70,7 +70,7 @@ These are adoption paths for a future audited, production version; the current p
 - **Stellar Development Foundation (SDF) & protocol community:** Serves as a concrete, measurable Soroban reference artifact and resource profile for the community design discussion on dormant account recovery planned in SDF's [Quantum Preparedness Update](https://stellar.org/blog/foundation-news/stellars-quantum-preparedness-update).
 
 ### On-Chain Cost
-- **Recorded Testnet `register_recovery` fee:** **`963,404` stroops (≈ `0.0963 XLM`)** on Stellar Testnet (TX [`2b7fc90c...`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675), including `37,154,252` CPU instructions and 500k-ledger persistent rent for the 1,312-byte ML-DSA-44 public key).
+- **Recorded Testnet `register_recovery` fee:** **`963,404` stroops (≈ `0.0963 XLM`)** on Stellar Testnet (TX [`2b7fc90c...`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675), including `37,154,252` CPU instructions plus persistent write & rent for the 1,312-byte ML-DSA-44 public key at the network default TTL of ~120,960 ledgers; the contract's `extend_ttl(100_000, 500_000)` tops up only once remaining TTL drops below 100,000 ledgers).
 - **Mainnet note:** Actual Mainnet fees depend on live network fee configuration and state rent parameters.
 
 ---
@@ -139,7 +139,7 @@ This contract uses a **monotonic per-account `nonce` (`0 -> 1 -> ...`)** without
 | **STARK proving (12-thread CPU)** | **`251.9 s` – `326.7 s`** (`1,091,291` user cycles, `1,310,720` total cycles, 2 segments, `222,668 B` seal) |
 | **Groth16 wrap (x86_64 Docker)** | **`86.9 s` – `93.9 s`** (`260 B` seal = 4B selector `2f34b762` + 256B BN254 proof) |
 | **Total local proving time** | **`338.8 s` – `420.6 s`** (~5.6–7.0 min) |
-| **On-chain `register_recovery` cost (v2)** | **`37,154,252` CPU insns** (~37.2% of 100M Soroban limit), `2,328 B` persistent write, `963,404` stroops (incl. 500k-ledger rent for 1312B ML-DSA key) |
+| **On-chain `register_recovery` cost (v2)** | **`37,154,252` CPU insns** (~37.2% of 100M Soroban limit), `2,328 B` persistent write, `963,404` stroops (incl. persistent write + rent at the network default TTL ~120,960 ledgers; contract `extend_ttl(100_000, 500_000)` tops up only once TTL falls below 100,000 ledgers) |
 | **On-chain `verify_bound_signature` cost (v2)** | **`2,344,885` CPU insns** (~2.3% of 100M limit), `8,107` stroops (`0.00081 XLM`) |
 
 ---

@@ -895,7 +895,7 @@ export default function App() {
                   >
                     TX {shortMiddle(RECORDED_REGISTER_TX.txHash, 8, 6)} ↗
                   </a>
-                  ). Upload your own CLI-generated bundle to enable real submission.
+                  ). Pick an available Judge bundle or upload your own CLI-generated bundle to enable real submission.
                 </div>
               )}
 
