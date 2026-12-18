@@ -1,5 +1,7 @@
 # Dormouse (`dormouse-pq`)
 
+[![CI](https://github.com/Haseo97/dormouse-pq/actions/workflows/ci.yml/badge.svg)](https://github.com/Haseo97/dormouse-pq/actions/workflows/ci.yml)
+
 > **Wake dormant Stellar accounts, quantum-safe.**  
 > **Live Web Demo (Stellar Testnet):** https://dormouse-pq.vercel.app  
 > *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see Mandatory Security & Honesty Limitations below).
@@ -7,6 +9,8 @@
 ## For Judges: Verify in 60 Seconds
 
 - **Live Web Demo (no Docker, no wallet required):** https://dormouse-pq.vercel.app
+- **Verify the claims (key-less, read-only):** `cd scripts && npm ci && npm run verify`
+- **Try a real submit:** Pick an **Available** bundle in the **Judge bundles** picker (`Judge #1`–`Judge #5`) on the web app to broadcast a real one-time `register_recovery` transaction on Testnet (funded by an ephemeral Friendbot fee-payer); each judge bundle can be used once, while the official demo bundle (`GD5BDZ...`) stays **simulate-only** so `nonce = 0` remains unspent.
 - **Recorded Testnet `register_recovery` TX (Registry v2 `CCN7...2O4V`):** [`2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`, `37,154,252` CPU insns, `nonce 0 -> 1`)
 - **Try it live in 3 steps:**
   1. Open https://dormouse-pq.vercel.app and click **Simulate on Testnet** — runs a live Soroban RPC `simulateTransaction` verifying the pre-generated RISC Zero Groth16 seed proof + CAP-87 ML-DSA-44 challenge signature on `CCN7...2O4V` (read-only, nonce stays `0`).
@@ -155,6 +159,10 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 | **Live direct Groth16 seed proof verify (`GAA6NLZC...RE32CTV`)** | TX: `c3898067e2e39a2d00fa1ea15579de536e82824831d1fbcbcf16c88b4e8281c1` (Ledger `6292647`) | `SUCCESS` — `34,302,959` CPU insns, `12,470` stroops |
 | **Live CAP-87 ML-DSA-44 spike (`CBMOJOFY...R3H4YVVJ`)** | TX: `9dee8081bd9b5f43063a37bf543aa384cbc867cd9cf5f40314f6ea7d8edc2614` (Ledger `6291979`) | `SUCCESS` (`true`) — `2,057,268` CPU insns, `10,523` stroops |
 
+**Testnet TTL keep-alive:** Stellar Testnet defaults new persistent entries to ~7 days (`minPersistentTtl = 120,960` ledgers). All 6 active entries (Verifier instance + WASM, Registry v2 instance + WASM, and `GDAYWOPT...` Binding + Nonce) are kept alive in one `ExtendFootprintTTL` transaction via `cd scripts && npm run extend-ttl -- --source <identity>` (latest extension TX [`07e5eeee...`](https://stellar.expert/explorer/testnet/tx/07e5eeeea7e995d711524ae32d53c613a300bfa72346aa2607140c3ef0e48c73), Ledger `6318281`), and `cd scripts && npm run ttl:check` prints remaining TTLs read-only.
+
+**Key-less claim verification:** Anyone can verify the contracts, WASM hashes, Registry v2 config, recorded transactions, nonces, and TTLs without any wallet or key by running `cd scripts && npm ci && npm run verify`.
+
 ---
 
 ## Two Ways to Run: Pre-Generated Demo Bundle vs. Self-Proving CLI
@@ -170,10 +178,11 @@ npm run dev
 ```
 
 In the web demo you can:
-- Click **Simulate on Testnet** (read-only `simulateTransaction` showing live CPU instructions & fee estimate; nonce stays `0` so it can be repeated).
-- Click **Submit for real** (active only when on-chain `nonce === bundle.nonce`; turns into a live `#13 NONCE_MISMATCH` replay demo once consumed).
+- Click **Simulate on Testnet** (read-only `simulateTransaction` showing live CPU instructions & fee estimate; nonce stays `0` so it can be repeated). The official demo bundle (`GD5BDZ...`) stays **simulate-only** so `nonce = 0` stays unspent.
+- **Try a real submit** by selecting an **Available** bundle from the **Judge bundles** picker (`Judge #1`–`Judge #5`, each usable once on Testnet via an ephemeral in-memory Friendbot fee-payer; switches to a live `#13 NONCE_MISMATCH` replay demo once consumed) or by uploading your own CLI-generated bundle.
+- **Download proof record (`.json`)** after any successful Simulate, Submit, or `verify_bound_signature` (`schema: "dormouse-proof-record/1"` containing decoded 196-byte journal fields, contract/image IDs, CPU instructions, fee, and tx hash/explorer link when submitted).
 - Run all **7 live Testnet attack checks** (front-running `#10`, replay `#13`, account spoofing `#9`, cross-network `#11`, cross-registry `#12`, CAP-87 corrupt ML-DSA sig, tampered Groth16 seal `#2`).
-- Test post-recovery **`verify_bound_signature`** (CAP-87 ML-DSA-44) live against recorded Testnet binding `GDAYWOPT...K3ZOIXAW` (or any newly bound uploaded bundle).
+- Test post-recovery **`verify_bound_signature`** (CAP-87 ML-DSA-44) live against recorded Testnet binding `GDAYWOPT...K3ZOIXAW` (or any newly bound uploaded/judge bundle).
 
 Or verify the demo bundle from the CLI without consuming its nonce (judges do **not** need a CLI identity if using the web demo at https://dormouse-pq.vercel.app above; for CLI verification, create a funded Testnet identity via Stellar CLI first):
 
@@ -215,10 +224,10 @@ By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/p
 - `contracts/ml-dsa-spike/` — Minimal Checkpoint 1d CAP-87 ML-DSA-44 contract (4 unit tests).
 - `zkvm/` — RISC Zero `v3.2.0` guest (`methods/guest`) and prover bundle host (`host`).
 - `client/src/errors.ts` — TypeScript error mapper translating all Soroban contract errors (`#1..#13`), verifier errors (`#0`), and CAP-87 host crypto traps into human-readable messages (8 unit tests).
-- `scripts/` — One-command prover CLI (`prove-recovery.mjs`), SEP-5 derivation (`sep5.mjs`), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
-- `web/` — Interactive Vite + React + TypeScript web demo (Theme B: Dark Cryptographic Vault) talking directly to live Stellar Testnet Soroban RPC.
+- `scripts/` — One-command prover CLI (`prove-recovery.mjs`), SEP-5 derivation (`sep5.mjs`), key-less on-chain claim verifier (`verify-claims.mjs`), Soroban TTL keep-alive (`extend-ttl.mjs`), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
+- `web/` — Interactive Vite + React + TypeScript web demo (Theme B: Dark Cryptographic Vault) talking directly to live Stellar Testnet Soroban RPC, with self-hosted fonts, strict CSP headers, Judge bundles picker, and JSON proof record downloads.
 - `design-previews/` — 3 static HTML design explorations (Institutional, Dark Vault, Editorial Swiss).
-- `demo/testnet-demo-bundle.json` — Pre-generated disposable Testnet demo bundle (`nonce = 0`, unspent).
+- `demo/testnet-demo-bundle.json` & `demo/judge-bundles/` — Pre-generated disposable Testnet official demo bundle (`nonce = 0`, simulate-only) and 5 single-use Judge bundles (`judge-1.json`–`judge-5.json`) for real Testnet submissions.
 
 ---
 
@@ -236,13 +245,16 @@ cargo test
 node --test client/src/errors.test.ts
 
 # 3. Install CLI script dependencies, then run SEP-5 & Mainnet safety guard tests
-npm --prefix scripts install
-node --test scripts/prove-recovery.test.mjs
+npm --prefix scripts ci
+npm --prefix scripts test
 
-# 4. Random @stellar/stellar-sdk keypair parity check
+# 4. Web typecheck, unit tests, and production build
+cd web && npm ci && npm run typecheck && npm test && npm run build && cd ..
+
+# 5. Random @stellar/stellar-sdk keypair parity check
 node scripts/verify-stellar-sdk-parity.mjs
 
-# 5. RISC Zero zkVM host/guest ELF execution tests (Linux x86_64 or WSL2 Ubuntu with rzup; no Docker needed)
+# 6. RISC Zero zkVM host/guest ELF execution tests (Linux x86_64 or WSL2 Ubuntu with rzup; no Docker needed)
 cargo test --manifest-path zkvm/Cargo.toml
 ```
 
