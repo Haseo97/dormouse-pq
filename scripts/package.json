@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "test": "node --test prove-recovery.test.mjs",
-    "parity": "node verify-stellar-sdk-parity.mjs"
+    "parity": "node verify-stellar-sdk-parity.mjs",
+    "extend-ttl": "node extend-ttl.mjs",
+    "ttl:check": "node extend-ttl.mjs --check",
+    "verify": "node verify-claims.mjs"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^14.0.0"
