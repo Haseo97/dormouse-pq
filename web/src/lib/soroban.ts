@@ -152,6 +152,16 @@ function toScBytes(hex: string): xdr.ScVal {
   );
 }
 
+export async function fetchAccountNonce(ed25519PubkeyHex: string): Promise<number> {
+  const pkVal = toScBytes(ed25519PubkeyHex);
+  const nonceTx = buildContractTx(SIM_SOURCE_KEY, "0", REGISTRY_V2_CONTRACT, "get_nonce", [pkVal]);
+  const nonceSim = await server.simulateTransaction(nonceTx);
+  if (rpc.Api.isSimulationSuccess(nonceSim) && nonceSim.result) {
+    return Number(scValToNative(nonceSim.result.retval) ?? 0);
+  }
+  throw new Error("Could not read on-chain nonce from Registry v2");
+}
+
 export async function fetchOnChainStatus(
   ed25519PubkeyHex: string
 ): Promise<OnChainAccountStatus> {

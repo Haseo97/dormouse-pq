@@ -1,6 +1,6 @@
 import { Networks, StrKey } from "@stellar/stellar-sdk";
-import { REGISTRY_V2_CONTRACT } from "../data/recordedEvidence";
-import type { RecoveryBundle } from "./soroban";
+import { REGISTRY_V2_CONTRACT } from "../data/recordedEvidence.ts";
+import type { RecoveryBundle } from "./soroban.ts";
 
 export const MAX_BUNDLE_FILE_BYTES = 64 * 1024; // 64 KB
 

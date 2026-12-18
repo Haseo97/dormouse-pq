@@ -9,12 +9,14 @@ import {
   REGISTRY_V2_CONTRACT,
   VERIFIER_V32_CONTRACT,
 } from "./data/recordedEvidence";
+import { JUDGE_BUNDLES, type JudgeBundleEntry } from "./data/judgeBundles";
 import {
   type AttackId,
   type OnChainAccountStatus,
   type RecoveryBundle,
   type SimulationOutcome,
   type SubmitOutcome,
+  fetchAccountNonce,
   fetchOnChainStatus,
   shortMiddle,
   simulateAttackScenario,
@@ -22,10 +24,29 @@ import {
   simulateVerifyBoundSignature,
   submitRegisterRecoveryWithEphemeralTestnetPayer,
 } from "./lib/soroban";
+import {
+  type BundleSourceKind,
+  evaluateBundleSubmitPolicy,
+} from "./lib/bundlePolicy";
+import {
+  type DecodedCanonicalJournal,
+  buildProofRecord,
+  decodeCanonicalJournal,
+  downloadProofRecordJson,
+} from "./lib/proofRecord";
 import { MAX_BUNDLE_FILE_BYTES, validateRecoveryBundle } from "./lib/validateBundle";
 
 const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
 const RECORDED_REGISTER_TX = RECORDED_TESTNET_TXS[0];
+const RECORDED_ACCOUNT_JOURNAL: DecodedCanonicalJournal = {
+  version: 1,
+  ed25519_pubkey_hex: RECORDED_POST_RECOVERY_VECTOR.ed25519_pubkey_hex,
+  stellar_g_address: RECORDED_POST_RECOVERY_VECTOR.stellar_g_address,
+  ml_dsa_pubkey_hash_hex: RECORDED_POST_RECOVERY_VECTOR.ml_dsa_pubkey_hash_hex,
+  network_id_hex: "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
+  registry_id_hex: "e4853d6ce5d1505d25ce51956d365d8a588b3f6eedca0aa25c50e72964555261",
+  nonce: 0,
+};
 
 interface AttackSpec {
   id: AttackId;
@@ -122,9 +143,12 @@ function DormouseLogo({ size = 38 }: { size?: number }) {
 
 export default function App() {
   const [bundle, setBundle] = useState<RecoveryBundle>(DEMO_BUNDLE);
-  const [isOfficialDemoBundle, setIsOfficialDemoBundle] = useState<boolean>(true);
+  const [bundleSource, setBundleSource] = useState<BundleSourceKind>("official_demo");
+  const [activeJudgeId, setActiveJudgeId] = useState<string | null>(null);
+  const [judgeNonces, setJudgeNonces] = useState<Record<string, number | null>>({});
+  const [judgeNoncesLoading, setJudgeNoncesLoading] = useState<boolean>(false);
   const [bundleLabel, setBundleLabel] = useState<string>(
-    "demo/testnet-demo-bundle.json (Demo Data)"
+    "demo/testnet-demo-bundle.json (Official Demo · Simulate Only)"
   );
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -162,15 +186,47 @@ export default function App() {
     }
   }, []);
 
+  const refreshJudgeNonces = useCallback(async () => {
+    setJudgeNoncesLoading(true);
+    try {
+      const entries = await Promise.all(
+        JUDGE_BUNDLES.map(async (jb) => {
+          try {
+            const n = await fetchAccountNonce(jb.bundle.ed25519_pubkey_hex);
+            return [jb.id, n] as const;
+          } catch {
+            return [jb.id, null] as const;
+          }
+        })
+      );
+      setJudgeNonces(Object.fromEntries(entries));
+    } finally {
+      setJudgeNoncesLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     refreshStatus(bundle);
   }, [bundle, refreshStatus]);
 
-  const isProtectedOfficialDemo =
-    isOfficialDemoBundle || bundle.stellar_g_address === DEMO_BUNDLE.stellar_g_address;
-  const nonceMatchesBundle = status !== null && status.nonce === bundle.nonce;
-  const bundleAlreadyConsumed = status !== null && status.nonce > bundle.nonce;
-  const submitBlockedForOfficialDemo = isProtectedOfficialDemo && !bundleAlreadyConsumed;
+  useEffect(() => {
+    refreshJudgeNonces();
+  }, [refreshJudgeNonces]);
+
+  const policy = evaluateBundleSubmitPolicy({
+    sourceKind: bundleSource,
+    bundleAddress: bundle.stellar_g_address,
+    officialDemoAddress: DEMO_BUNDLE.stellar_g_address,
+    bundleNonce: bundle.nonce,
+    onChainNonce: status?.nonce ?? null,
+  });
+  const {
+    isProtectedOfficialDemo,
+    nonceMatchesBundle,
+    bundleAlreadyConsumed,
+    submitBlockedForOfficialDemo,
+    canSubmitForReal,
+  } = policy;
   const recordedTxForBundle =
     RECORDED_TESTNET_TXS.find(
       (tx) =>
@@ -202,7 +258,7 @@ export default function App() {
       return;
     }
 
-    if (isProtectedOfficialDemo) {
+    if (!canSubmitForReal) {
       return;
     }
 
@@ -223,7 +279,7 @@ export default function App() {
     const out = await submitRegisterRecoveryWithEphemeralTestnetPayer(bundle);
     setSubmitResult(out);
     setSubmitLoading(false);
-    await refreshStatus(bundle);
+    await Promise.all([refreshStatus(bundle), refreshJudgeNonces()]);
   }
 
   async function handleRunAttack(id: AttackId) {
@@ -268,6 +324,45 @@ export default function App() {
     setPqVerifyLoading(false);
   }
 
+  function selectOfficialDemo() {
+    setUploadError(null);
+    setBundle(DEMO_BUNDLE);
+    setBundleSource("official_demo");
+    setActiveJudgeId(null);
+    setBundleLabel("demo/testnet-demo-bundle.json (Official Demo · Simulate Only)");
+    setSimResult(null);
+    setSubmitResult(null);
+    setReplayDemoResult(null);
+    setAttackResults({});
+    setPqTargetMode("recorded");
+    setPqVerifyValid(null);
+    setPqVerifyTampered(null);
+  }
+
+  function selectJudgeBundle(entry: JudgeBundleEntry) {
+    setUploadError(null);
+    try {
+      const encodedBytes = new TextEncoder().encode(JSON.stringify(entry.raw)).length;
+      if (encodedBytes > MAX_BUNDLE_FILE_BYTES) {
+        throw new Error(`${entry.filename} exceeds maximum size (64 KB).`);
+      }
+      const validated = validateRecoveryBundle(entry.raw);
+      setBundle(validated);
+      setBundleSource("judge_bundle");
+      setActiveJudgeId(entry.id);
+      setBundleLabel(`${entry.filename} (${entry.label} · 1-Time Real Submit)`);
+      setSimResult(null);
+      setSubmitResult(null);
+      setReplayDemoResult(null);
+      setAttackResults({});
+      setPqTargetMode("recorded");
+      setPqVerifyValid(null);
+      setPqVerifyTampered(null);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Invalid judge bundle.");
+    }
+  }
+
   function handleUploadBundle(e: React.ChangeEvent<HTMLInputElement>) {
     setUploadError(null);
     const file = e.target.files?.[0];
@@ -292,7 +387,8 @@ export default function App() {
         const matchesOfficialDemo =
           validated.stellar_g_address === DEMO_BUNDLE.stellar_g_address;
         setBundle(validated);
-        setIsOfficialDemoBundle(matchesOfficialDemo);
+        setBundleSource(matchesOfficialDemo ? "official_demo" : "uploaded");
+        setActiveJudgeId(null);
         setBundleLabel(
           matchesOfficialDemo
             ? `${file.name} (Official Demo Bundle · Protected)`
@@ -320,6 +416,55 @@ export default function App() {
     navigator.clipboard?.writeText(text);
     setCopiedCmd(id);
     setTimeout(() => setCopiedCmd(null), 1800);
+  }
+
+  function handleDownloadSimulateRecord() {
+    if (!simResult?.ok) return;
+    const journal = decodeCanonicalJournal(bundle.journal_hex);
+    const record = buildProofRecord({
+      action: "register_recovery_simulate",
+      journal,
+      result: "SIMULATION_PASSED",
+      ledger: simResult.latestLedger ?? null,
+      cpuInstructions: simResult.cpuInstructions ?? null,
+      feeStroops: simResult.estimatedTotalFeeStroops ?? null,
+    });
+    const shortAddr = journal.stellar_g_address.slice(0, 10).toLowerCase();
+    downloadProofRecordJson(record, `dormouse-simulate-${shortAddr}.json`);
+  }
+
+  function handleDownloadSubmitRecord() {
+    if (!submitResult?.ok) return;
+    const journal = decodeCanonicalJournal(bundle.journal_hex);
+    const record = buildProofRecord({
+      action: "register_recovery_submit",
+      journal,
+      result: "SUBMITTED_SUCCESS",
+      txHash: submitResult.txHash ?? null,
+      ledger: submitResult.ledger ?? null,
+      cpuInstructions: submitResult.cpuInstructions ?? null,
+      feeStroops: submitResult.estimatedFeeStroops ?? null,
+    });
+    const shortAddr = journal.stellar_g_address.slice(0, 10).toLowerCase();
+    downloadProofRecordJson(record, `dormouse-submit-${shortAddr}.json`);
+  }
+
+  function handleDownloadVerifyBoundRecord() {
+    if (!pqVerifyValid?.ok) return;
+    const usingLoaded = pqTargetMode === "loaded" && status?.bound && hasPostActionVector;
+    const journal = usingLoaded
+      ? decodeCanonicalJournal(bundle.journal_hex)
+      : RECORDED_ACCOUNT_JOURNAL;
+    const record = buildProofRecord({
+      action: "verify_bound_signature_simulate",
+      journal,
+      result: "SIGNATURE_VALID",
+      ledger: pqVerifyValid.latestLedger ?? null,
+      cpuInstructions: pqVerifyValid.cpuInstructions ?? null,
+      feeStroops: pqVerifyValid.estimatedTotalFeeStroops ?? null,
+    });
+    const shortAddr = journal.stellar_g_address.slice(0, 10).toLowerCase();
+    downloadProofRecordJson(record, `dormouse-verify-sig-${shortAddr}.json`);
   }
 
   const cliSeedCmd = `node scripts/prove-recovery.mjs --seed S... --out my-bundle.json`;
@@ -418,9 +563,9 @@ export default function App() {
               <p className="demo-protect-note small muted">
                 <strong>Official demo bundle protected:</strong>{" "}
                 <span className="mono">Submit for real</span> is disabled for the shared demo
-                bundle so <span className="mono">nonce=0</span> stays unspent for simulations. A
-                real on-chain transaction is already recorded in{" "}
-                <a href="#recorded-transactions">Section 04</a> — upload your own bundle to submit
+                bundle so <span className="mono">nonce=0</span> stays unspent for simulations. Pick
+                an available <strong>Judge bundle</strong> in Section 01, check the recorded tx in{" "}
+                <a href="#recorded-transactions">Section 04</a>, or upload your own bundle to submit
                 for real.
               </p>
             )}
@@ -471,6 +616,37 @@ export default function App() {
           </div>
         </section>
 
+        {/* HOW IT WORKS (3-STEP OVERVIEW) */}
+        <section aria-label="How it works">
+          <div className="section-head mono">How It Works</div>
+          <div className="grid-3">
+            <div className="card step-card">
+              <div className="step-num mono">STEP 01</div>
+              <h3>Prove you know the seed</h3>
+              <p className="small muted">
+                Prove inside the RISC Zero zkVM that your private Ed25519 seed hashes via SHA-512 to
+                the dormant account&apos;s public key, wrapped to Groth16 for Soroban verification.
+              </p>
+            </div>
+            <div className="card step-card">
+              <div className="step-num mono">STEP 02</div>
+              <h3>Registry v2 verifies on-chain</h3>
+              <p className="small muted">
+                Registry v2 runs journal pre-checks, verifies your CAP-87 ML-DSA-44
+                proof-of-possession signature, and checks the Groth16 proof on-chain.
+              </p>
+            </div>
+            <div className="card step-card">
+              <div className="step-num mono">STEP 03</div>
+              <h3>ML-DSA key bound with nonce</h3>
+              <p className="small muted">
+                Your new ML-DSA-44 public key is bound to the dormant account and its anti-replay
+                nonce advances (<span className="mono">0 → 1</span>).
+              </p>
+            </div>
+          </div>
+        </section>
+
         {/* SECTION 1: INTERACTIVE RECOVERY CONSOLE */}
         <section>
           <div className="section-head mono">
@@ -486,11 +662,71 @@ export default function App() {
                 </div>
                 {isProtectedOfficialDemo ? (
                   <span className="badge b-warn mono">OFFICIAL DEMO · PROTECTED</span>
+                ) : bundleSource === "judge_bundle" ? (
+                  bundleAlreadyConsumed ? (
+                    <span className="badge b-warn mono">JUDGE BUNDLE · CONSUMED</span>
+                  ) : (
+                    <span className="badge b-ok mono">JUDGE BUNDLE · AVAILABLE</span>
+                  )
                 ) : bundle.demo_only ? (
                   <span className="badge b-warn mono">DEMO BUNDLE · UPLOADED</span>
                 ) : (
                   <span className="badge b-sim mono">USER BUNDLE</span>
                 )}
+              </div>
+
+              {/* Official Demo + Judge Bundles Picker */}
+              <div className="bundle-picker mb-16">
+                <div className="bundle-picker-head mono">
+                  <span>PRESET BUNDLES (REGISTRY v2 · TESTNET)</span>
+                  <span className="muted">
+                    {judgeNoncesLoading ? "checking nonces..." : "1-time submit per judge bundle"}
+                  </span>
+                </div>
+                <div className="picker-row">
+                  <button
+                    type="button"
+                    className={`picker-chip mono ${
+                      bundleSource === "official_demo" ? "active" : ""
+                    }`}
+                    onClick={selectOfficialDemo}
+                  >
+                    <span>Official Demo</span>
+                    <span className="picker-state state-warn">Simulate Only</span>
+                  </button>
+                  {JUDGE_BUNDLES.map((jb) => {
+                    const n = judgeNonces[jb.id];
+                    const isAvailable = n === 0;
+                    const isConsumed = typeof n === "number" && n > 0;
+                    const isSelected = bundleSource === "judge_bundle" && activeJudgeId === jb.id;
+                    return (
+                      <button
+                        key={jb.id}
+                        type="button"
+                        className={`picker-chip mono ${isSelected ? "active" : ""}`}
+                        onClick={() => selectJudgeBundle(jb)}
+                        title={`${jb.label} (${jb.bundle.stellar_g_address})`}
+                      >
+                        <span>{jb.label}</span>
+                        <span
+                          className={`picker-state ${
+                            isAvailable
+                              ? "state-ok"
+                              : isConsumed
+                                ? "state-err"
+                                : "state-muted"
+                          }`}
+                        >
+                          {isAvailable
+                            ? "Available"
+                            : isConsumed
+                              ? "Consumed"
+                              : "Checking..."}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="kv-list mono mb-16">
@@ -555,26 +791,18 @@ export default function App() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm mono"
-                  onClick={() => {
-                    setBundle(DEMO_BUNDLE);
-                    setIsOfficialDemoBundle(true);
-                    setBundleLabel("demo/testnet-demo-bundle.json (Demo Data)");
-                    setSimResult(null);
-                    setSubmitResult(null);
-                    setReplayDemoResult(null);
-                    setAttackResults({});
-                    setPqTargetMode("recorded");
-                    setPqVerifyValid(null);
-                    setPqVerifyTampered(null);
-                  }}
+                  onClick={selectOfficialDemo}
                 >
                   Reset Demo Bundle
                 </button>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm mono"
-                  onClick={() => refreshStatus(bundle)}
-                  disabled={statusLoading}
+                  onClick={() => {
+                    refreshStatus(bundle);
+                    refreshJudgeNonces();
+                  }}
+                  disabled={statusLoading || judgeNoncesLoading}
                 >
                   Refresh Nonce
                 </button>
@@ -610,8 +838,8 @@ export default function App() {
                 <span className="mono">simulateTransaction</span> against Stellar Testnet RPC
                 without changing state or nonce (repeatable anytime).{" "}
                 <strong>Submit for real</strong> is disabled for the official demo bundle (already
-                recorded in <a href="#recorded-transactions">Section 04</a>) and enabled for your own
-                uploaded bundle.
+                recorded in <a href="#recorded-transactions">Section 04</a>) and enabled for any
+                available <strong>Judge bundle</strong> or your own uploaded unspent bundle.
               </p>
 
               <div className="btn-row mb-16">
@@ -679,9 +907,11 @@ export default function App() {
                     </span>
                   </div>
                   <div className="small">
-                    {isProtectedOfficialDemo || bundle.demo_only
-                      ? "This demo bundle has already been submitted on Testnet (nonce consumed). See the recorded transaction below, or upload your own bundle."
-                      : "This bundle has already been submitted on Testnet (nonce consumed). See the recorded transaction below, or upload a fresh bundle with an unspent nonce."}
+                    {bundleSource === "judge_bundle"
+                      ? "This judge bundle has already been submitted on Testnet (nonce consumed). Pick another available Judge bundle, see the recorded transaction below, or upload your own bundle."
+                      : isProtectedOfficialDemo || bundle.demo_only
+                        ? "This demo bundle has already been submitted on Testnet (nonce consumed). See the recorded transaction below, or upload your own bundle."
+                        : "This bundle has already been submitted on Testnet (nonce consumed). See the recorded transaction below, or upload a fresh bundle with an unspent nonce."}
                   </div>
                   <div className="callout-links mono small">
                     <a href="#recorded-transactions">View recorded transaction in Section 04 ↓</a>
@@ -748,6 +978,15 @@ export default function App() {
                         <span>Persistent Write</span>
                         <span className="kv-val">{simResult.writeBytes} bytes</span>
                       </div>
+                      <div className="record-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm mono"
+                          onClick={handleDownloadSimulateRecord}
+                        >
+                          Download proof record (.json)
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div className="small">
@@ -779,6 +1018,15 @@ export default function App() {
                       <div>
                         CPU: {submitResult.cpuInstructions?.toLocaleString()} insns · Fee payer:{" "}
                         {shortMiddle(submitResult.feePayerPublicKey || "", 6, 6)}
+                      </div>
+                      <div className="record-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm mono"
+                          onClick={handleDownloadSubmitRecord}
+                        >
+                          Download proof record (.json)
+                        </button>
                       </div>
                     </div>
                   ) : (
@@ -994,12 +1242,23 @@ export default function App() {
                       : `FAILED · ${pqVerifyValid.error?.code}`}
                   </div>
                   {pqVerifyValid.ok ? (
-                    <div className="mono small">
-                      CPU: {pqVerifyValid.cpuInstructions?.toLocaleString()} insns (
-                      {pqVerifyValid.cpuPctOfLimit?.toFixed(2)}%) · Est. Fee:{" "}
-                      {pqVerifyValid.estimatedTotalFeeStroops?.toLocaleString()} stroops (
-                      {pqVerifyValid.estimatedTotalXlm})
-                    </div>
+                    <>
+                      <div className="mono small">
+                        CPU: {pqVerifyValid.cpuInstructions?.toLocaleString()} insns (
+                        {pqVerifyValid.cpuPctOfLimit?.toFixed(2)}%) · Est. Fee:{" "}
+                        {pqVerifyValid.estimatedTotalFeeStroops?.toLocaleString()} stroops (
+                        {pqVerifyValid.estimatedTotalXlm})
+                      </div>
+                      <div className="record-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm mono"
+                          onClick={handleDownloadVerifyBoundRecord}
+                        >
+                          Download proof record (.json)
+                        </button>
+                      </div>
+                    </>
                   ) : (
                     <div className="small">{pqVerifyValid.error?.message}</div>
                   )}

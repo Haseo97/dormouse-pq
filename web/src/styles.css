@@ -506,6 +506,101 @@ a:hover {
   display: none;
 }
 
+/* Preset & Judge Bundles Picker */
+.bundle-picker {
+  background: var(--surface-deep);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 12px;
+}
+
+.bundle-picker-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+.picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.picker-chip:hover {
+  border-color: var(--accent);
+}
+
+.picker-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.picker-state {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.state-ok {
+  background: var(--ok-dim);
+  color: var(--ok);
+}
+
+.state-warn {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.state-err {
+  background: var(--err-dim);
+  color: var(--err);
+}
+
+.state-muted {
+  background: rgba(139, 148, 158, 0.14);
+  color: var(--muted);
+}
+
+/* How it works 3-step cards */
+.step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.step-num {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.record-actions {
+  margin-top: 10px;
+}
+
 /* Attack panel */
 .attack-grid {
   display: grid;
