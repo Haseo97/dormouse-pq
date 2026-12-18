@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust workspace (non-zkVM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust workspace tests (pq-recovery-core, ml-dsa-spike, recovery-registry)
+        run: cargo test
+
+  node:
+    name: Node (client, scripts, web)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (>=22.18)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run client error mapper tests
+        run: node --test client/src/errors.test.ts
+
+      - name: Install scripts dependencies and run scripts tests
+        working-directory: scripts
+        run: |
+          npm ci
+          npm test
+
+      - name: Install web dependencies, typecheck, test, and build
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
