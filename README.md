@@ -8,15 +8,16 @@
 
 ## For Judges: Verify in 60 Seconds
 
-- **Live Web Demo (no Docker, no wallet required):** https://dormouse-pq.vercel.app
-- **Check any address:** the ⓘ button (or "Check any G-address →") classifies a Mainnet `G...` address with the same cohorts as the market analysis (read-only, public Horizon); a separate Testnet tab shows Registry v2 binding status.
-- **Verify the claims (key-less, read-only):** `cd scripts && npm ci && npm run verify`
-- **Try a real submit:** Pick an **Available** bundle in the **Judge bundles** picker (`Judge #1`–`Judge #5`) on the web app to broadcast a real one-time `register_recovery` transaction on Testnet (funded by an ephemeral Friendbot fee-payer); each judge bundle can be used once, while the official demo bundle (`GD5BDZ...`) stays **simulate-only** so `nonce = 0` remains unspent.
-- **Recorded Testnet `register_recovery` TX (Registry v2 `CCN7...2O4V`):** [`2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`, `37,154,252` CPU insns, `nonce 0 -> 1`)
-- **Try it live in 3 steps:**
-  1. Open https://dormouse-pq.vercel.app and click **Simulate on Testnet** — runs a live Soroban RPC `simulateTransaction` verifying the pre-generated RISC Zero Groth16 seed proof + CAP-87 ML-DSA-44 challenge signature on `CCN7...2O4V` (read-only, nonce stays `0`).
-  2. Scroll to **02 · Live Testnet Attack Rejection Panel** and click **Run All 7 Live Attack Checks** — watches Testnet reject front-running (`#10`), replay (`#13`), account spoofing (`#9`), cross-network (`#11`), cross-registry (`#12`), corrupted ML-DSA-44 signature (CAP-87 host trap), and tampered Groth16 seal (`#2`).
-  3. Scroll to **03 · Post-Recovery ML-DSA-44 Authentication** and test both **Simulate Valid ML-DSA-44 Signature** and **Simulate Tampered Signature** live against the permanently bound account `GDAYWOPT...K3ZOIXAW`.
+- **Live Web Demo (no Docker, no wallet):** https://dormouse-pq.vercel.app
+- **Try it live in 3 steps** *(verified on Testnet 2026-12-20; official demo `GD5BDZ...` stays simulate-only at `nonce = 0`)*:
+  1. Click **Simulate on Testnet** → expect `SIMULATION PASSED (READ-ONLY — NONCE UNCHANGED)` and ~37.15M CPU instructions (`37,154,252`).
+  2. In **Section 02**, click **Run All 7 Live Attack Checks** → expect 7 `BLOCKED` results: `ML_DSA_KEY_MISMATCH (#10)`, `NONCE_MISMATCH (#13)`, `ACCOUNT_MISMATCH (#9)`, `NETWORK_MISMATCH (#11)`, `REGISTRY_MISMATCH (#12)`, `ML_DSA_SIGNATURE_INVALID` (`cap87_host`), `INVALID_ZK_PROOF (#2)`.
+  3. In **Section 03** (`GDAYWOPT...K3ZOIXAW`) → valid: `SIMULATION PASSED · CAP-87 ML-DSA-44 RETURNED TRUE`; tampered: `BLOCKED ON TESTNET · ML_DSA_SIGNATURE_INVALID (cap87_host)`.
+- **Judge bundles (real Testnet submit):** Pick `Judge #1`–`Judge #5` in Section 01; each shows `Available` until used once, then `Consumed` (official bundle stays simulate-only).
+- **Check any address:** Use the `ⓘ` button (or **Check any G-address →**) for read-only Mainnet dormancy cohorts (public Horizon) or Testnet Registry v2 binding status.
+- **All offline tests in one command:** `./check.sh` (groups 1–5; see [Running Tests](#running-tests)).
+- **Verify on-chain claims (key-less, read-only):** `cd scripts && npm ci && npm run verify`
+- **Recorded `register_recovery` TX (Registry v2 `CCN7...2O4V`):** [`2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`, `37,154,252` CPU insns, `nonce 0 -> 1`).
 
 ---
 
@@ -232,16 +233,27 @@ By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/p
 - `client/src/errors.ts` — TypeScript error mapper translating all Soroban contract errors (`#1..#13`), verifier errors (`#0`), and CAP-87 host crypto traps into human-readable messages (8 unit tests).
 - `scripts/` — One-command prover CLI (`prove-recovery.mjs`), SEP-5 derivation (`sep5.mjs`), key-less on-chain claim verifier (`verify-claims.mjs`), Soroban TTL keep-alive (`extend-ttl.mjs`), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
 - `web/` — Interactive Vite + React + TypeScript web demo (Theme B: Dark Cryptographic Vault) talking directly to live Stellar Testnet Soroban RPC, with self-hosted fonts, strict CSP headers, Judge bundles picker, and JSON proof record downloads.
-- `design-previews/` — 3 static HTML design explorations (Institutional, Dark Vault, Editorial Swiss).
+- `check.sh` — One-command runner for all offline verification test groups (1–5 by default, plus optional `--with-zkvm`).
 - `demo/testnet-demo-bundle.json` & `demo/judge-bundles/` — Pre-generated disposable Testnet official demo bundle (`nonce = 0`, simulate-only) and 5 single-use Judge bundles (`judge-1.json`–`judge-5.json`) for real Testnet submissions.
 
 ---
 
 ## Running Tests
 
+Run all non-zkVM verification checks (groups 1–5 below) in one command (~54 s on a warm Cargo cache):
+
+```bash
+./check.sh               # groups 1–5 (no Stellar identity, no on-chain transactions)
+./check.sh --with-zkvm   # adds group 6 (Linux x86_64 or WSL2 Ubuntu with rzup)
+```
+
+> *Windows note:* On native Windows, run `./check.sh` in **WSL2** or **Git Bash**.
+>
 > *Prerequisites:* **Node.js `>= 22.18.0`** (LTS) or **`>= 23.6.0`**, where native [TypeScript type stripping](https://nodejs.org/api/typescript.html) is enabled by default for running `client/src/errors.test.ts` and `scripts/testnet-e2e-verify.mjs` directly (on Node.js `22.6.0–22.17.x`, pass `--experimental-strip-types`).
 >
 > *Note on test keys:* Every Stellar `S...` seed and mnemonic appearing in unit tests (`crates/pq-recovery-core`, `contracts/recovery-registry`, `scripts/prove-recovery.test.mjs`) is an official public **SEP-0005 / SEP-0023 test vector** (not a real key).
+
+Manual reference commands:
 
 ```bash
 # 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry)
