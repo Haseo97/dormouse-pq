@@ -4,6 +4,7 @@ import {
   Contract,
   Keypair,
   Networks,
+  StrKey,
   TransactionBuilder,
   rpc,
   scValToNative,
@@ -150,6 +151,86 @@ function toScBytes(hex: string): xdr.ScVal {
   return xdr.ScVal.scvBytes(
     hexToUint8Array(hex) as unknown as Parameters<typeof xdr.ScVal.scvBytes>[0]
   );
+}
+
+export interface TestnetBindingLookup {
+  address: string;
+  registryContract: string;
+  bound: boolean;
+  nonce: number;
+  boundAtLedger?: number;
+  mlDsaPubkeyHashHex?: string;
+}
+
+export async function fetchTestnetBindingByG(
+  gAddress: string
+): Promise<TestnetBindingLookup> {
+  const clean = gAddress.trim();
+  if (!StrKey.isValidEd25519PublicKey(clean)) {
+    throw new Error("Invalid Stellar public key (G...).");
+  }
+
+  const gBytes56 = new TextEncoder().encode(clean);
+  const pkBytes32 = StrKey.decodeEd25519PublicKey(clean);
+
+  const gScVal = xdr.ScVal.scvBytes(
+    gBytes56 as unknown as Parameters<typeof xdr.ScVal.scvBytes>[0]
+  );
+  const pkScVal = xdr.ScVal.scvBytes(
+    pkBytes32 as unknown as Parameters<typeof xdr.ScVal.scvBytes>[0]
+  );
+
+  const bindTx = buildContractTx(
+    SIM_SOURCE_KEY,
+    "0",
+    REGISTRY_V2_CONTRACT,
+    "get_binding_by_g",
+    [gScVal]
+  );
+  const nonceTx = buildContractTx(SIM_SOURCE_KEY, "0", REGISTRY_V2_CONTRACT, "get_nonce", [
+    pkScVal,
+  ]);
+
+  const [bindSim, nonceSim] = await Promise.all([
+    server.simulateTransaction(bindTx),
+    server.simulateTransaction(nonceTx),
+  ]);
+
+  if (rpc.Api.isSimulationError(bindSim)) {
+    throw new Error(`Registry v2 get_binding_by_g failed: ${bindSim.error}`);
+  }
+  if (rpc.Api.isSimulationError(nonceSim)) {
+    throw new Error(`Registry v2 get_nonce failed: ${nonceSim.error}`);
+  }
+
+  const nonce =
+    rpc.Api.isSimulationSuccess(nonceSim) && nonceSim.result
+      ? Number(scValToNative(nonceSim.result.retval) ?? 0)
+      : 0;
+
+  let bound = false;
+  let boundAtLedger: number | undefined;
+  let mlDsaPubkeyHashHex: string | undefined;
+
+  if (rpc.Api.isSimulationSuccess(bindSim) && bindSim.result) {
+    const native = scValToNative(bindSim.result.retval);
+    if (native && typeof native === "object") {
+      bound = true;
+      boundAtLedger = Number(native.bound_at_ledger);
+      if (native.ml_dsa_pubkey_hash instanceof Uint8Array) {
+        mlDsaPubkeyHashHex = uint8ArrayToHex(native.ml_dsa_pubkey_hash);
+      }
+    }
+  }
+
+  return {
+    address: clean,
+    registryContract: REGISTRY_V2_CONTRACT,
+    bound,
+    nonce,
+    boundAtLedger,
+    mlDsaPubkeyHashHex,
+  };
 }
 
 export async function fetchAccountNonce(ed25519PubkeyHex: string): Promise<number> {

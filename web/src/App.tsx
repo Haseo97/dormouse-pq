@@ -35,6 +35,7 @@ import {
   downloadProofRecordJson,
 } from "./lib/proofRecord";
 import { MAX_BUNDLE_FILE_BYTES, validateRecoveryBundle } from "./lib/validateBundle";
+import AddressCheckerDialog from "./components/AddressCheckerDialog";
 
 const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
 const RECORDED_REGISTER_TX = RECORDED_TESTNET_TXS[0];
@@ -172,7 +173,9 @@ export default function App() {
   const [pqVerifyTampered, setPqVerifyTampered] = useState<SimulationOutcome | null>(null);
 
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+  const [checkerOpen, setCheckerOpen] = useState<boolean>(false);
   const executionOutputRef = useRef<HTMLDivElement | null>(null);
+  const checkerFabRef = useRef<HTMLButtonElement | null>(null);
 
   const refreshStatus = useCallback(async (target: RecoveryBundle) => {
     setStatusLoading(true);
@@ -557,6 +560,13 @@ export default function App() {
                     : submitBlockedForOfficialDemo
                       ? "Submit for real (Demo Protected)"
                       : `Submit for real [nonce=${bundle.nonce}]`}
+              </button>
+              <button
+                type="button"
+                className="btn-link mono"
+                onClick={() => setCheckerOpen(true)}
+              >
+                Check any G-address →
               </button>
             </div>
             {submitBlockedForOfficialDemo && (
@@ -1431,6 +1441,25 @@ export default function App() {
           <span>Stellar Testnet only · Unaudited reference prototype</span>
         </div>
       </footer>
+
+      <button
+        ref={checkerFabRef}
+        type="button"
+        className="checker-fab mono"
+        aria-label="Check a Stellar address"
+        onClick={() => setCheckerOpen(true)}
+      >
+        <span className="checker-fab-icon" aria-hidden="true">
+          ⓘ
+        </span>
+        <span className="checker-fab-label">Check address</span>
+      </button>
+
+      <AddressCheckerDialog
+        open={checkerOpen}
+        onClose={() => setCheckerOpen(false)}
+        returnFocusRef={checkerFabRef}
+      />
     </div>
   );
 }
