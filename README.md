@@ -9,6 +9,7 @@
 ## For Judges: Verify in 60 Seconds
 
 - **Live Web Demo (no Docker, no wallet required):** https://dormouse-pq.vercel.app
+- **Check any address:** the ⓘ button (or "Check any G-address →") classifies a Mainnet `G...` address with the same cohorts as the market analysis (read-only, public Horizon); a separate Testnet tab shows Registry v2 binding status.
 - **Verify the claims (key-less, read-only):** `cd scripts && npm ci && npm run verify`
 - **Try a real submit:** Pick an **Available** bundle in the **Judge bundles** picker (`Judge #1`–`Judge #5`) on the web app to broadcast a real one-time `register_recovery` transaction on Testnet (funded by an ephemeral Friendbot fee-payer); each judge bundle can be used once, while the official demo bundle (`GD5BDZ...`) stays **simulate-only** so `nonce = 0` remains unspent.
 - **Recorded Testnet `register_recovery` TX (Registry v2 `CCN7...2O4V`):** [`2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`, `37,154,252` CPU insns, `nonce 0 -> 1`)
@@ -57,6 +58,11 @@ Measured directly from SDF's public BigQuery **Hubble** dataset (`` `crypto-stel
 - **Post-Protocol-19 never-sent accounts are excluded from dormancy:** The `2,701,955` accounts (`8.54B XLM`) in `never_sent_created_after_p19` were created on or after `2022-06-08 15:00 UTC` with `sequence_time = 1970-01-01` (never used as a transaction source) and are reported separately rather than counted as dormant.
 - **`master_weight = 0` accounts are excluded:** `814,146` live accounts (`57.06B XLM` total) have `master_weight = 0` and are excluded from the primary counts, including a single locked account holding **~55.44B XLM** (SDF's 2019 burn account).
 - **XLM balances only:** `accounts_current.balance` covers native **XLM** only; issued assets (USDC, EURC, RWAs, etc.) live in `trust_lines` and are not included.
+
+### Live Address Dormancy Checker
+- The web demo's read-only **Dormancy & Recovery Checker** (FAB ⓘ or `"Check any G-address →"`) applies the same cohort thresholds (`active_within_1y`, `no_outgoing_gt_1y`, `no_outgoing_gt_3y`, `no_outgoing_since_p19`, `never_sent_created_after_p19`, `master_weight = 0` excluded, `> 100 XLM` flag) to any public Mainnet `G...` address via public Horizon (`GET https://horizon.stellar.org/accounts/{G}`), with a separate **Testnet — Registry v2** tab for `get_binding_by_g` / `get_nonce`.
+- **Classification rules:** Uses `sequence_time` (never `last_modified_time`, which changes on incoming payments). When `sequence_time` is absent or `"0"`, the approximate creation ledger is decoded via `BigInt(sequence) >> 32n` (caveat: `bump_sequence` can shift `sequence`) and compared against the first Protocol 19 Mainnet ledger **`41232715`** (closed `2022-06-08 15:00:07 UTC`; source: stellar.expert [`41232714`](https://stellar.expert/explorer/public/ledger/41232714) [Protocol 18] and [`41232715`](https://stellar.expert/explorer/public/ledger/41232715) [Protocol 19]) rather than `/operations?order=asc`, because public Horizon does not keep full operation history.
+- **Same upper-bound caveats & CSP note:** Results remain an upper-bound transaction-source signal (an account can still act as an operation source or signer elsewhere; dormant ≠ lost; native XLM only). The web CSP `connect-src` includes `https://horizon.stellar.org` solely for this read-only lookup; secret keys (`S...`) and recovery phrases are blocked locally before any request is sent.
 
 ---
 
