@@ -1,0 +1,15 @@
+[package]
+name = "recovery-pin"
+version = "0.1.0"
+edition = "2021"
+description = "Soroban Protocol 30 Recovery Pin overlay closing the Ed25519 seed recovery path after first recovery (EIP-8425 rule)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+fips204 = "0.5.1"

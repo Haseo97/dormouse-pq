@@ -4,6 +4,7 @@ members = [
     "crates/pq-recovery-core",
     "contracts/ml-dsa-spike",
     "contracts/recovery-registry",
+    "contracts/recovery-pin",
 ]
 exclude = [
     "zkvm",

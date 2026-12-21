@@ -4,7 +4,7 @@
 
 > **Wake dormant Stellar accounts, quantum-safe.**  
 > **Live Web Demo (Stellar Testnet):** https://dormouse-pq.vercel.app  
-> *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see Mandatory Security & Honesty Limitations below).
+> *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see [Security & Honesty Limitations](#security--honesty-limitations) below).
 
 ## For Judges: Verify in 60 Seconds
 
@@ -54,7 +54,7 @@ Measured directly from SDF's public BigQuery **Hubble** dataset (`` `crypto-stel
 | `never_sent_created_after_p19` *(separate — NOT counted as dormant)* | `2,701,955` | `8,541,404,199.40` | `393,211` | `17.97%` |
 | **Total (`master_weight > 0`, live deduplicated)** | **`10,523,149`** | **`47,531,386,129.45`** | **`1,202,870`** | **`100.00%`** |
 
-### Mandatory Methodology & Upper-Bound Caveats
+### Methodology & Upper-Bound Caveats
 - **This is an upper bound, not a count of "lost accounts":** `sequence_time` updates only when an account acts as a **transaction source** (or executes `Bump Sequence`). An account can still be active as an **operation source** (for example, submitted through a channel account) or as a **signer** on another account without touching its own `sequence_time`. Moreover, **dormant ≠ lost** — many long-inactive accounts with substantial XLM balances are deliberate **cold storage**, institutional reserves, or long-term holdings.
 - **Post-Protocol-19 never-sent accounts are excluded from dormancy:** The `2,701,955` accounts (`8.54B XLM`) in `never_sent_created_after_p19` were created on or after `2022-06-08 15:00 UTC` with `sequence_time = 1970-01-01` (never used as a transaction source) and are reported separately rather than counted as dormant.
 - **`master_weight = 0` accounts are excluded:** `814,146` live accounts (`57.06B XLM` total) have `master_weight = 0` and are excluded from the primary counts, including a single locked account holding **~55.44B XLM** (SDF's 2019 burn account).
@@ -82,7 +82,7 @@ These are adoption paths for a future audited, production version; the current p
 
 ---
 
-## Mandatory Security & Honesty Limitations
+## Security & Honesty Limitations
 
 > **NEVER USE A REAL STELLAR MAINNET SEED OR MNEMONIC WITH THIS PROTOTYPE.**  
 > This repository is an audited-free hackathon reference prototype for **Stellar Testnet only**. The local CLI refuses Mainnet passphrases and checks Stellar Mainnet Horizon to reject active Mainnet accounts.
@@ -105,6 +105,16 @@ These are adoption paths for a future audited, production version; the current p
 6. **Mainnet safety check privacy disclosure:**  
    - Before invoking the local prover, `scripts/prove-recovery.mjs` queries Stellar's **public Mainnet Horizon** (`https://horizon.stellar.org/accounts/<G>`) by sending the derived **public `G...` address** (never the `S...` seed or mnemonic) so active/funded Mainnet accounts are hard-refused.
    - If you require strict zero-network privacy during proving (e.g. air-gapped environment) and are 100% sure the seed is a disposable Testnet key, pass `--allow-offline-check`.
+
+### Recovery Pin Overlay (EIP-8425 Seed-Path Closure)
+
+- **What it is:** Recovery Pin (`contracts/recovery-pin/`, `RecoveryPinContract`) is a companion overlay sitting next to Registry v2 that closes the seed path after the first recovery, ported from EIP-8425's rule that a recovered account can no longer use seed recovery.
+- **Why & how it works:** Registry v2's `register_recovery` overwrites an account's binding whenever a valid proof for the next nonce arrives, keeping the Ed25519 seed as a permanent master key (if the seed leaks later, or if BN254 Groth16 proofs become forgeable after Q-Day, an attacker could re-bind an earlier honest recovery). `RecoveryPinContract` leaves Registry v2 and every existing bundle untouched: permissionless `pin(ed25519_pubkey)` accepts **only** Registry v2's initial `nonce == 0` binding (one-way: no unpin, no admin, no upgrade, no key rotation; Testnet pin fee `232,563` stroops ≈ **`0.0233 XLM`**). Read-only `status` returns `Pinned` while that first binding holds, `Rebound` if Registry v2 is later overwritten via seed recovery, or `Missing` if the registry entry expires; `verify_pinned_signature` verifies CAP-87 ML-DSA-44 signatures only when status is `Pinned`.
+- **Testnet deployment & live pin:** Contract [`CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD`](https://stellar.expert/explorer/testnet/contract/CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD) · live `pin(GDAYWOPT...)` TX [`02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d`](https://stellar.expert/explorer/testnet/tx/02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d) (Ledger `6369378`, `1,192,062` CPU insns, ≈ `0.0233 XLM`).
+- **Honest limits:**
+  1. Registry v2 itself still allows re-binding; protection applies only to apps that verify through the pin contract.
+  2. It cannot stop an attacker who makes the **first** binding before the owner (e.g. a quantum forger after Q-Day). That still needs a post-quantum ZK verifier.
+  3. The `Rebound` path is unit-tested; the live Testnet pin covers `Pinned`.
 
 ---
 
@@ -161,6 +171,8 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 | **`RecoveryRegistryContract` v2 (active, with pre-checks `#7..#13`)** | Contract: `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V` <br> Deploy TX: `851e753175b1ed205d77c4a54d12d77452b835215aacd476c72690e9beaf8389` (Ledger `6293049`) | `15,217 B` WASM (`959,686` CPU insns, `213,997` stroops), pinned `IMAGE_ID = 2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8` |
 | **Live v2 `register_recovery` (`GDAYWOPT...K3ZOIXAW`)** | TX: `2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675` (Ledger `6293375`) | `SUCCESS` — `37,154,252` CPU insns, `963,404` stroops (`nonce 0 -> 1`) |
 | **Live v2 `verify_bound_signature` (post-recovery ML-DSA-44 auth)** | TX: `94860b8515042d8bf8b1330de6e2457859c840d3c751e912be5e4bbf1f80a52b` (Ledger `6293377`) | `SUCCESS` (`true`) — `2,344,885` CPU insns, `8,107` stroops |
+| **`RecoveryPinContract` (EIP-8425 seed-path overlay)** | Contract: [`CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD`](https://stellar.expert/explorer/testnet/contract/CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD) <br> Deploy TX: [`9a4ee278e90a7f53c9e66aeed3bc94c1a7464676e45e97329b82c5dd154122f0`](https://stellar.expert/explorer/testnet/tx/9a4ee278e90a7f53c9e66aeed3bc94c1a7464676e45e97329b82c5dd154122f0) (Ledger `6369370`) | `8,278 B` optimized WASM (`853,118` CPU insns, `155,909` stroops), pointed at Registry v2 `CCN7...2O4V` |
+| **Live `pin` (`GDAYWOPT...K3ZOIXAW`, `nonce = 0`)** | TX: [`02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d`](https://stellar.expert/explorer/testnet/tx/02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d) (Ledger `6369378`) | `SUCCESS` (`Pinned`) — `1,192,062` CPU insns, `232,563` stroops (≈ `0.0233 XLM`); simulated `verify_pinned_signature` valid = `true` (`2,985,331` insns), tampered = rejected |
 | **Live v2 Attack Checks (on `CCN7EQRN...2O4V`)** | Front-run ML-DSA pubkey swap (`#10 ML_DSA_KEY_MISMATCH`), corrupt ML-DSA sig (`CAP-87 Error(Crypto, InvalidInput)`), tampered Groth16 seal (`#2 INVALID_ZK_PROOF`), and post-bind replay of `GDAYWOPT...` (`#13 NONCE_MISMATCH`) | All 4 rejected on live Stellar Testnet (`scripts/testnet-e2e-verify.mjs`) |
 | **`RecoveryRegistryContract` v1 (Checkpoint 2 archive)** | Contract: `CAJ4YYD3A32FY5MK5YLS2ZIATWOV2RIKI6H3VUJZOZMABFXY4UBGOS4S` <br> `register_recovery`: `0002a12b6378fc27800e77f72abd529f0e4fa723a03997c5f685a39874cec494` <br> `verify_bound_signature`: `c657a2e183723c1d3622098b286e74bd8f631a519eea47732af80c7190e93d0f` | `SUCCESS` (`37,107,074` insns / `2,344,137` insns) |
 | **Live direct Groth16 seed proof verify (`GAA6NLZC...RE32CTV`)** | TX: `c3898067e2e39a2d00fa1ea15579de536e82824831d1fbcbcf16c88b4e8281c1` (Ledger `6292647`) | `SUCCESS` — `34,302,959` CPU insns, `12,470` stroops |
@@ -228,6 +240,7 @@ By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/p
 
 - `crates/pq-recovery-core/` — `no_std` Ed25519 seed-to-G derivation, Stellar StrKey codec, canonical 196-byte journal, and `ML_DSA_44_CONTEXT` shared across guest, host, and Soroban contract.
 - `contracts/recovery-registry/` — Protocol 30 Soroban `RecoveryRegistryContract` (pre-checks `#7..#13`, CAP-87 `ml_dsa_44_verify`, Nethermind RISC Zero `v3.2.0` Groth16 verifier call, persistent binding, anti-replay nonce, `verify_bound_signature`, and 12 unit/attack tests).
+- `contracts/recovery-pin/` — Companion Protocol 30 Soroban `RecoveryPinContract` overlay closing the seed recovery path after the first (`nonce == 0`) binding (EIP-8425 rule; 10 unit tests).
 - `contracts/ml-dsa-spike/` — Minimal Checkpoint 1d CAP-87 ML-DSA-44 contract (4 unit tests).
 - `zkvm/` — RISC Zero `v3.2.0` guest (`methods/guest`) and prover bundle host (`host`).
 - `client/src/errors.ts` — TypeScript error mapper translating all Soroban contract errors (`#1..#13`), verifier errors (`#0`), and CAP-87 host crypto traps into human-readable messages (8 unit tests).
@@ -256,7 +269,7 @@ Run all non-zkVM verification checks (groups 1–5 below) in one command (~54 s 
 Manual reference commands:
 
 ```bash
-# 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry)
+# 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry + recovery-pin)
 cargo test
 
 # 2. TypeScript client error mapper

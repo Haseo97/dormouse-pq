@@ -1427,6 +1427,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "recovery-pin"
+version = "0.1.0"
+dependencies = [
+ "fips204",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "recovery-registry"
 version = "0.1.0"
 dependencies = [

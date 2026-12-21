@@ -6,6 +6,7 @@ import {
   PINNED_IMAGE_ID,
   RECORDED_POST_RECOVERY_VECTOR,
   RECORDED_TESTNET_TXS,
+  RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
   VERIFIER_V32_CONTRACT,
 } from "./data/recordedEvidence";
@@ -14,10 +15,12 @@ import {
   type AttackId,
   type OnChainAccountStatus,
   type RecoveryBundle,
+  type RecoveryPinStatus,
   type SimulationOutcome,
   type SubmitOutcome,
   fetchAccountNonce,
   fetchOnChainStatus,
+  fetchRecoveryPinStatus,
   shortMiddle,
   simulateAttackScenario,
   simulateRegisterRecovery,
@@ -168,6 +171,8 @@ export default function App() {
   >({});
 
   const [pqTargetMode, setPqTargetMode] = useState<"recorded" | "loaded">("recorded");
+  const [pqPinStatus, setPqPinStatus] = useState<RecoveryPinStatus | null>(null);
+  const [pqPinLoading, setPqPinLoading] = useState<boolean>(false);
   const [pqVerifyLoading, setPqVerifyLoading] = useState<boolean>(false);
   const [pqVerifyValid, setPqVerifyValid] = useState<SimulationOutcome | null>(null);
   const [pqVerifyTampered, setPqVerifyTampered] = useState<SimulationOutcome | null>(null);
@@ -215,6 +220,24 @@ export default function App() {
   useEffect(() => {
     refreshJudgeNonces();
   }, [refreshJudgeNonces]);
+
+  useEffect(() => {
+    const targetPubkeyHex =
+      pqTargetMode === "loaded" && status?.bound
+        ? bundle.ed25519_pubkey_hex
+        : RECORDED_POST_RECOVERY_VECTOR.ed25519_pubkey_hex;
+    let cancelled = false;
+    setPqPinLoading(true);
+    fetchRecoveryPinStatus(targetPubkeyHex).then((res) => {
+      if (!cancelled) {
+        setPqPinStatus(res);
+        setPqPinLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pqTargetMode, status?.bound, bundle.ed25519_pubkey_hex]);
 
   const policy = evaluateBundleSubmitPolicy({
     sourceKind: bundleSource,
@@ -1221,6 +1244,22 @@ export default function App() {
               <div className="kv-row">
                 <span>signature_size</span>
                 <span className="kv-val">2,420 bytes (ML-DSA-44)</span>
+              </div>
+              <div className="kv-row">
+                <span>recovery_pin_status</span>
+                <span className="kv-val">
+                  {pqPinLoading
+                    ? "checking Testnet overlay..."
+                    : pqPinStatus ?? "unavailable"}{" "}
+                  ·{" "}
+                  <a
+                    href={`${EXPLORER_CONTRACT_BASE}${RECOVERY_PIN_CONTRACT}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {shortMiddle(RECOVERY_PIN_CONTRACT, 6, 6)} ↗
+                  </a>
+                </span>
               </div>
             </div>
 

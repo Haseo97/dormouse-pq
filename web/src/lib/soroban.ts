@@ -12,6 +12,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { mapSorobanRecoveryError, type MappedRecoveryError } from "@client/errors.ts";
 import {
+  RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
   TESTNET_FRIENDBOT_URL,
   TESTNET_RPC_URL,
@@ -417,6 +418,39 @@ export async function simulateAttackScenario(
       ok: false,
       error: mapSorobanRecoveryError(err),
     };
+  }
+}
+
+export type RecoveryPinStatus = "Unpinned" | "Pinned" | "Rebound" | "Missing";
+
+export async function fetchRecoveryPinStatus(
+  ed25519PubkeyHex: string
+): Promise<RecoveryPinStatus | null> {
+  try {
+    const tx = buildContractTx(
+      SIM_SOURCE_KEY,
+      "0",
+      RECOVERY_PIN_CONTRACT,
+      "status",
+      [toScBytes(ed25519PubkeyHex)]
+    );
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
+      return null;
+    }
+    const raw = scValToNative(sim.result.retval);
+    const label = Array.isArray(raw) ? raw[0] : raw;
+    if (
+      label === "Unpinned" ||
+      label === "Pinned" ||
+      label === "Rebound" ||
+      label === "Missing"
+    ) {
+      return label;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
