@@ -74,13 +74,13 @@ Network: Stellar Testnet (`Test SDF Network ; September 2015`, Protocol 30 / `st
   - Live v2 post-bind replay check: rejected with `Error(Contract, #13)` (`NONCE_MISMATCH`)
 
 ### TypeScript Error Mapper (`client/src/errors.ts`) — Verified on Live Testnet
-- Front-running ML-DSA pubkey swap (`Error(Contract, #10)`): `ML_DSA_KEY_MISMATCH` -> `"Proof tidak cocok dengan kunci ML-DSA ini (hash pubkey ML-DSA berbeda; percobaan substitusi kunci / front-running ditolak)."`
-- Replayed / stale bundle (`Error(Contract, #13)`): `NONCE_MISMATCH` -> `"Bundle ini sudah pernah dipakai atau nonce akun di on-chain sudah berubah (replay ditolak)."`
-- Wrong network (`Error(Contract, #11)`): `NETWORK_MISMATCH` -> `"Proof dibuat untuk jaringan lain (misalnya Testnet vs Mainnet)."`
-- Wrong registry (`Error(Contract, #12)`): `REGISTRY_MISMATCH` -> `"Proof dibuat untuk kontrak RecoveryRegistry lain (cross-registry replay ditolak)."`
-- Account mismatch (`Error(Contract, #9)`): `ACCOUNT_MISMATCH` -> `"Proof pada bundle ini dibuat untuk alamat Stellar lain, bukan akun target."`
-- Corrupt ML-DSA-44 signature / wrong context (`HostError: Error(Crypto, InvalidInput)`): `ML_DSA_SIGNATURE_INVALID` -> `"Tanda tangan ML-DSA-44 atas challenge tidak valid (kunci ML-DSA bukan milik pemohon, signature rusak, atau context FIPS 204 salah)."`
-- Tampered Groth16 seal / wrong seed / forged journal (`Error(Contract, #2)` or verifier `#0`): `INVALID_ZK_PROOF` -> `"Proof Groth16 tidak cocok dengan journal kanonik, seed salah, image ID berbeda, atau seal dimanipulasi."`
+- Front-running ML-DSA pubkey swap (`Error(Contract, #10)`): `ML_DSA_KEY_MISMATCH` -> `"Proof does not match this ML-DSA public key (ML-DSA pubkey hash mismatch; key substitution / front-running attempt rejected)."`
+- Replayed / stale bundle (`Error(Contract, #13)`): `NONCE_MISMATCH` -> `"This bundle has already been used or the account's on-chain nonce has changed (replay rejected)."`
+- Wrong network (`Error(Contract, #11)`): `NETWORK_MISMATCH` -> `"This proof was generated for a different Stellar network (e.g., Mainnet vs Testnet)."`
+- Wrong registry (`Error(Contract, #12)`): `REGISTRY_MISMATCH` -> `"This proof was generated for a different RecoveryRegistry contract (cross-registry replay rejected)."`
+- Account mismatch (`Error(Contract, #9)`): `ACCOUNT_MISMATCH` -> `"This proof bundle belongs to a different Stellar account, not the target account."`
+- Corrupt ML-DSA-44 signature / wrong context (`HostError: Error(Crypto, InvalidInput)`): `ML_DSA_SIGNATURE_INVALID` -> `"ML-DSA-44 signature verification failed (applicant does not control this ML-DSA key, signature bytes were corrupted, or FIPS 204 context mismatch)."`
+- Tampered Groth16 seal / wrong seed / forged journal (`Error(Contract, #2)` or verifier `#0`): `INVALID_ZK_PROOF` -> `"The Groth16 proof does not match the canonical journal, uses the wrong seed or image ID, or the seal was tampered with."`
 
 ---
 

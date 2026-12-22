@@ -1,12 +1,12 @@
-//! Reproducible Tahap 3 Step B seed-hiding / blinding verification tests:
+//! Reproducible Stage 3 Step B seed-hiding / blinding verification tests:
 //!   B.1 Exact Lagrange opening reconstruction across all 260 trace columns
 //!   B.2 Per-column and coupled (aux + rho) linear rank tests over M31
 //!   B.3 Stricter rank test adding shifted query points (matching composition query openings)
 //!   B.4 Seed-swap test (solve free cells + rho of seed B to match all 260 openings of proof A)
 //!   B.5 Distinctness of two blinded proofs for the same seed & context
 //!
-//! Blinding note: Seed disamarkan dengan baris acak (prinsip sama dengan `zk_blinding` StarkWare);
-//! belum ada bukti formal zero-knowledge dan belum direview ahli kriptografi.
+//! Blinding note: The seed is masked with random rows and `rho` columns (same principle as StarkWare's
+//! `zk_blinding`); there is no formal zero-knowledge proof and no independent cryptographic review.
 
 use ed25519_dalek::SigningKey;
 use num_traits::Zero;

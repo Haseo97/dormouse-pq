@@ -1,7 +1,7 @@
-//! WARNING: Seed disamarkan (blinding) dengan baris dan kolom acak; belum ada bukti formal
-//! zero-knowledge dan belum direview ahli kriptografi.
-//! Proof ini tetap membuka `public_key` dan `scalar` Ed25519, sehingga HANYA untuk setelah
-//! Ed25519 dipensiunkan di Stellar; JANGAN pernah dipakai dengan akun aktif.
+//! WARNING: The seed is masked (blinding) with random rows and `rho` columns; there is no formal
+//! zero-knowledge proof and no independent cryptographic review.
+//! This proof still reveals the Ed25519 `public_key` and `scalar` (the Ed25519 private key), so it
+//! is intended exclusively for after Ed25519 is retired on Stellar; NEVER use it with an active account.
 //!
 //! SHA-512 one-block + Ed25519 clamp AIR for S-two (256 rows, 260 trace cols, 16 preprocessed cols, 292 constraints).
 

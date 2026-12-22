@@ -1,70 +1,70 @@
 # Checkpoint 3b — Dormouse Web Demo (Theme B: Dark Terminal / Cryptographic Vault)
 
-> **Status:** Selesai & terverifikasi E2E langsung ke Stellar Testnet RPC (`soroban-testnet.stellar.org`).  
-> **Tema terpilih:** **Tema B — Dark Terminal / Cryptographic Vault** (`#090D16` / `#101724`, aksen `#10B981` + `#38BDF8`, font `JetBrains Mono` + `Space Grotesk`).  
-> **Bundle demo:** `demo/testnet-demo-bundle.json` (`GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`) tetap **UNSPENT (`nonce = 0`)**.
+> **Status:** Completed and verified E2E directly against Stellar Testnet RPC (`soroban-testnet.stellar.org`).  
+> **Selected theme:** **Theme B — Dark Terminal / Cryptographic Vault** (`#090D16` / `#101724`, accents `#10B981` + `#38BDF8`, fonts `JetBrains Mono` + `Space Grotesk`).  
+> **Demo bundle:** `demo/testnet-demo-bundle.json` (`GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`) remains **UNSPENT (`nonce = 0`)**.
 
 ---
 
-## 1. Struktur Aplikasi Web (`web/`)
+## 1. Web Application Structure (`web/`)
 
-| File | Fungsi |
+| File | Purpose |
 |---|---|
-| `web/index.html` | Entry point HTML dengan metadata Dormouse & Google Fonts (`Space Grotesk`, `JetBrains Mono`). |
-| `web/vite.config.ts` | Konfigurasi Vite + React, alias `@client` ke `../client/src` dan `@demo` ke `../demo` (sehingga UI memakai modul `client/src/errors.ts` dan `demo/testnet-demo-bundle.json` langsung tanpa duplikasi). |
-| `web/src/styles.css` | Styling Tema B (Dark Terminal / Cryptographic Vault), termasuk badge `SIMULATION` vs `RECORDED ON TESTNET`, kartu metrik, panel serangan, dan responsivitas layout (`min-width: 0`, `overflow-wrap: anywhere`). |
-| `web/src/data/recordedEvidence.ts` | Konstanta kontrak v2 (`CCN7EQRN...2O4V`), verifier v3.2.0 (`CAE74CV5...CFRM`), `IMAGE_ID`, link Stellar Expert untuk TX tercatat, serta vektor publik `GDAYWOPT...` (tanpa private key) untuk demo `verify_bound_signature`. |
-| `web/src/lib/soroban.ts` | Klien Soroban RPC v14 (`@stellar/stellar-sdk`): baca nonce & binding on-chain, `simulateTransaction` untuk `register_recovery`, 7 skenario serangan live, `verify_bound_signature`, serta `submitRegisterRecoveryWithEphemeralTestnetPayer` (via Friendbot) untuk tombol **Submit for real**. |
-| `web/src/App.tsx` | Halaman utama interaktif Dormouse dengan 6 bagian utama. |
+| `web/index.html` | HTML entry point with Dormouse metadata and Google Fonts (`Space Grotesk`, `JetBrains Mono`). |
+| `web/vite.config.ts` | Vite + React configuration, aliasing `@client` to `../client/src` and `@demo` to `../demo` so the UI uses `client/src/errors.ts` and `demo/testnet-demo-bundle.json` directly without duplication. |
+| `web/src/styles.css` | Theme B styling (Dark Terminal / Cryptographic Vault), including `SIMULATION` vs `RECORDED ON TESTNET` badges, metric cards, attack panels, and responsive layout (`min-width: 0`, `overflow-wrap: anywhere`). |
+| `web/src/data/recordedEvidence.ts` | v2 contract constants (`CCN7EQRN...2O4V`), v3.2.0 verifier (`CAE74CV5...CFRM`), `IMAGE_ID`, Stellar Expert links for recorded transactions, and the public `GDAYWOPT...` vector (without any private key) for the `verify_bound_signature` demo. |
+| `web/src/lib/soroban.ts` | Soroban RPC v14 client (`@stellar/stellar-sdk`): reads on-chain nonce and binding, runs `simulateTransaction` for `register_recovery`, 7 live attack scenarios, `verify_bound_signature`, and `submitRegisterRecoveryWithEphemeralTestnetPayer` (via Friendbot) for the **Submit for real** button. |
+| `web/src/App.tsx` | Main interactive Dormouse page with 6 core sections. |
 
 ---
 
-## 2. Cakupan Fitur Sesuai Spesifikasi Checkpoint 3
+## 2. Feature Coverage per Checkpoint 3 Specification
 
-1. **Penjelasan singkat masalah (Q-Day & Preimage SHA-512):**
-   - Menjelaskan kenapa akun dorman rentan terhadap komputer kuantum (Shor dapat menurunkan private scalar Ed25519 dari pubkey), namun tidak dapat membalik SHA-512, sehingga proof membuktikan kepemilikan **seed asli**: `pubkey == Ed25519_basepoint * clamp(SHA-512(seed)[0..32])`.
-2. **Alur Recovery Utama (`Simulate on Testnet` vs `Submit for real`):**
-   - **Label eksplisit** membedakan badge `SIMULATION · READ-ONLY` dan `RECORDED ON TESTNET`.
-   - **`Simulate on Testnet`**: menjalankan `simulateTransaction` `register_recovery` dengan bundle demo (`GD5BDZGASB...CCBVW4YB`) atau file bundle JSON unggahan pengguna terhadap kontrak v2 `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`. Menampilkan ledger, CPU instructions + persentase budget, perkiraan fee (stroops & XLM), dan write bytes. Nonce tetap `0`, sehingga dapat diulang.
-   - **`Submit for real`**: hanya aktif jika `onchain_nonce == 0` (menggunakan keypair payer Testnet sementara yang didanai Friendbot). Begitu terpakai (`nonce >= 1`), tombol otomatis beralih menjadi demo **Replay Attack** (`#13 NONCE_MISMATCH`) dengan pesan jelas dari `client/src/errors.ts`.
-   - Mendukung **Upload custom bundle JSON** hasil CLI lokal (`scripts/prove-recovery.mjs`).
-3. **Panel Serangan Ditolak (7 Skenario Live ke Testnet RPC):**
-   - Semua serangan disimulasikan langsung ke kontrak v2 di Stellar Testnet dan diterjemahkan oleh `client/src/errors.ts`:
-     - Front-running (pubkey ML-DSA berbeda) -> `#10 ML_DSA_KEY_MISMATCH`
-     - Replay (nonce salah / sudah terpakai) -> `#13 NONCE_MISMATCH`
-     - Seed / akun lain -> `#9 ACCOUNT_MISMATCH`
-     - Jaringan lain (Mainnet/network ID salah) -> `#11 NETWORK_MISMATCH`
-     - Registry lain (contract ID salah) -> `#12 REGISTRY_MISMATCH`
-     - Tanda tangan ML-DSA-44 palsu -> `ML_DSA_SIGNATURE_INVALID` (CAP-87 host crypto trap)
-     - Seal Groth16 rusak -> `#2 INVALID_ZK_PROOF`
-4. **Verifikasi Tanda Tangan ML-DSA-44 Pasca-Recovery (`verify_bound_signature`):**
-   - Simulasi live terhadap akun tercatat `GDAYWOPTPQWBRBDPBPK5TO6I2XMJXJTMTNTUR5CB6SCVCPKOK3ZOIXAW` (yang sudah diikat secara nyata di ledger `6293375`):
-     - Tanda tangan ML-DSA-44 valid -> **PASS** (CAP-87 host function).
-     - Tanda tangan diubah 1 bit -> **REJECTED** (`ML_DSA_SIGNATURE_INVALID`).
-5. **Transaksi Tercatat di Testnet (Selalu Tampil + Link Explorer):**
-   - Menampilkan tabel kontrak dan transaksi tercatat permanen (`register_recovery` TX `2b7fc90c...`, `verify_bound_signature` TX `94860b85...`, deploy v2 TX `851e7531...`, deploy Verifier v3.2.0 TX `fffc7661...`) dengan tautan langsung ke Stellar Expert Testnet.
-6. **Bikin Proof Sendiri (CLI) & Batasan Kejujuran:**
-   - Perintah satu baris `node scripts/prove-recovery.mjs`, syarat lokal (Linux/WSL2, Docker, RAM 16 GB, ~6–7 menit), penjelasan SEP-5 (derivasi lokal di luar guest, cek saldo mainnet mengirim alamat `G...` publik ke Horizon), dan peringatan keras untuk tidak pernah memakai seed Mainnet asli.
-   - Panel **Batasan Kejujuran**: lapisan wrap **Groth16/BN254 TIDAK tahan kuantum**, Stage 2 protokol Stellar belum live, dan kontrak ini adalah implementasi acuan (*reference implementation*).
+1. **Brief problem explanation (Q-Day & SHA-512 preimage):**
+   - Explains why dormant accounts are vulnerable to quantum computers (Shor's algorithm can derive the Ed25519 private scalar from the public key), yet cannot invert SHA-512, so the proof demonstrates knowledge of the **original seed**: `pubkey == Ed25519_basepoint * clamp(SHA-512(seed)[0..32])`.
+2. **Main Recovery Flow (`Simulate on Testnet` vs `Submit for real`):**
+   - **Explicit labels** distinguish `SIMULATION · READ-ONLY` and `RECORDED ON TESTNET` badges.
+   - **`Simulate on Testnet`**: runs `simulateTransaction` for `register_recovery` using the demo bundle (`GD5BDZGASB...CCBVW4YB`) or a user-uploaded JSON bundle against v2 contract `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`. Displays ledger, CPU instructions + budget percentage, estimated fee (stroops & XLM), and write bytes. The nonce stays `0`, so it can be repeated.
+   - **`Submit for real`**: active when `onchain_nonce == 0` (using an ephemeral Friendbot-funded Testnet payer keypair). Once spent (`nonce >= 1`), the button switches to a **Replay Attack** demo (`#13 NONCE_MISMATCH`) with a clear message from `client/src/errors.ts`.
+   - Supports **Upload custom bundle JSON** generated by the local CLI (`scripts/prove-recovery.mjs`).
+3. **Rejected Attacks Panel (7 Live Scenarios on Testnet RPC):**
+   - All attacks are simulated directly against the v2 contract on Stellar Testnet and translated by `client/src/errors.ts`:
+     - Front-running (different ML-DSA pubkey) -> `#10 ML_DSA_KEY_MISMATCH`
+     - Replay (wrong or already-used nonce) -> `#13 NONCE_MISMATCH`
+     - Different seed / account -> `#9 ACCOUNT_MISMATCH`
+     - Wrong network (Mainnet / mismatched network ID) -> `#11 NETWORK_MISMATCH`
+     - Wrong registry (mismatched contract ID) -> `#12 REGISTRY_MISMATCH`
+     - Forged ML-DSA-44 signature -> `ML_DSA_SIGNATURE_INVALID` (CAP-87 host crypto trap)
+     - Corrupted Groth16 seal -> `#2 INVALID_ZK_PROOF`
+4. **Post-Recovery ML-DSA-44 Signature Verification (`verify_bound_signature`):**
+   - Live simulation against the recorded account `GDAYWOPTPQWBRBDPBPK5TO6I2XMJXJTMTNTUR5CB6SCVCPKOK3ZOIXAW` (bound on-chain at ledger `6293375`):
+     - Valid ML-DSA-44 signature -> **PASS** (CAP-87 host function).
+     - Signature with 1 bit flipped -> **REJECTED** (`ML_DSA_SIGNATURE_INVALID`).
+5. **Recorded Testnet Transactions (Always Visible + Explorer Links):**
+   - Displays the table of permanently recorded contracts and transactions (`register_recovery` TX `2b7fc90c...`, `verify_bound_signature` TX `94860b85...`, v2 deploy TX `851e7531...`, Verifier v3.2.0 deploy TX `fffc7661...`) with direct links to Stellar Expert Testnet.
+6. **Generate Your Own Proof (CLI) & Honesty Limitations:**
+   - One-line `node scripts/prove-recovery.mjs` command, local requirements (Linux/WSL2, Docker, 16 GB RAM, ~6–7 minutes), SEP-5 explanation (local off-guest derivation, Mainnet balance check sends the public `G...` address to Horizon), and a strong warning never to use a real Mainnet seed.
+   - **Honesty Limitations** panel: the **Groth16/BN254** wrapper is **NOT quantum-resistant**, Stellar protocol Stage 2 is not live yet, and this contract is a reference implementation.
 
 ---
 
-## 3. Hasil Verifikasi & Polish
+## 3. Verification & Polish Results
 
-### A. Build & Unit Test
+### A. Build & Unit Tests
 - `cargo test --offline`: **19/19 passed** (`ml-dsa-spike` 4/4, `pq-recovery-core` 3/3, `recovery-registry` 12/12).
-- `node --test client/src/errors.test.ts`: **8/8 passed** (termasuk pemetaan `HostError: Error(Crypto, InvalidInput)` tanpa nama fungsi host di respons Soroban RPC).
+- `node --test client/src/errors.test.ts`: **8/8 passed** (including mapping `HostError: Error(Crypto, InvalidInput)` without a host function name in Soroban RPC responses).
 - `node --test scripts/prove-recovery.test.mjs`: **5/5 passed**.
-- `npm.cmd run build` (di `web/`): `tsc --noEmit && vite build` **sukses (0 error)**.
+- `npm.cmd run build` (in `web/`): `tsc --noEmit && vite build` **succeeded (0 errors)**.
 
 ### B. Live Browser E2E (Stellar Testnet RPC)
-Diperiksa langsung pada `http://127.0.0.1:4173` melalui browser headless dengan 0 console error dan 0 network error:
-- Status on-chain bundle demo terbaca live: `onchain_nonce = 0 (UNSPENT · READY)`.
-- **`Simulate on Testnet`** berhasil live (`LEDGER 6293685`, `37,154,252` CPU insns / `37.2%`, `1,111,988` stroops / `0.11120 XLM`, `2,328` write bytes; `nonce` tetap `0`).
-- **7/7 skenario serangan** ditolak live oleh kontrak v2 di Testnet.
-- **`verify_bound_signature`** pada `GDAYWOPT...`: valid lolos (`2,344,885` CPU insns, `12,949` stroops), tanda tangan termodifikasi ditolak live.
-- Tombol `Submit for real` sengaja tidak ditekan sehingga `demo/testnet-demo-bundle.json` tetap di `nonce = 0`.
+Verified live at `http://127.0.0.1:4173` in a headless browser with 0 console errors and 0 network errors:
+- On-chain status of the demo bundle read live: `onchain_nonce = 0 (UNSPENT · READY)`.
+- **`Simulate on Testnet`** succeeded live (`LEDGER 6293685`, `37,154,252` CPU insns / `37.2%`, `1,111,988` stroops / `0.11120 XLM`, `2,328` write bytes; `nonce` stayed `0`).
+- **7/7 attack scenarios** were rejected live by the v2 contract on Testnet.
+- **`verify_bound_signature`** on `GDAYWOPT...`: valid passed (`2,344,885` CPU insns, `12,949` stroops), modified signature rejected live.
+- The `Submit for real` button was intentionally not clicked so `demo/testnet-demo-bundle.json` stayed at `nonce = 0`.
 
-### C. Perbaikan Pasca-Inspeksi Screenshot
-1. `client/src/errors.ts`: Soroban RPC meringkas trap CAP-87 menjadi `HostError: Error(Crypto, InvalidInput)` tanpa menyertakan string `verify_sig_ml_dsa_44`; pemetaan diperbaiki agar langsung mengembalikan `ML_DSA_SIGNATURE_INVALID` yang jelas di UI (dan diuji di `client/src/errors.test.ts`).
-2. `web/src/styles.css`: Ditambahkan `min-width: 0; overflow: hidden` pada `.card` dan `overflow-wrap: anywhere` pada `.kv-val` agar alamat Stellar 56 karakter tidak melampaui lebar kartu pada layar sempit (800px).
+### C. Post-Screenshot Inspection Fixes
+1. `client/src/errors.ts`: Soroban RPC summarizes the CAP-87 trap as `HostError: Error(Crypto, InvalidInput)` without including the `verify_sig_ml_dsa_44` string; the mapper was updated to return a clear `ML_DSA_SIGNATURE_INVALID` in the UI (covered by `client/src/errors.test.ts`).
+2. `web/src/styles.css`: Added `min-width: 0; overflow: hidden` on `.card` and `overflow-wrap: anywhere` on `.kv-val` so 56-character Stellar addresses never overflow card widths on narrow viewports (800px).

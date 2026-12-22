@@ -1,4 +1,4 @@
-//! WARNING: Proof tahap ini membocorkan seed dan belum boleh dipakai dengan key asli.
+//! WARNING: This proof reveals the Ed25519 scalar (private key); NEVER use it with an active account or real key.
 //! Trace and preprocessed table generator for SHA-512 one-block + Ed25519 clamp.
 
 #![allow(dead_code)]
