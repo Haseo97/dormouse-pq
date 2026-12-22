@@ -1,5 +1,7 @@
 target/
 zkvm/target/
+stark/target/
+stark/prover/target/
 node_modules/
 web/dist/
 test_snapshots/

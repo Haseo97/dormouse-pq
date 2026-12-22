@@ -1,0 +1,22 @@
+[package]
+name = "stark-recovery"
+version = "0.1.0"
+edition = "2021"
+description = "Dormouse Stage 3 prototype Soroban Recovery Registry (S-two Circle STARK + CAP-87 ML-DSA-44, no Groth16)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pq-recovery-core = { path = "../../crates/pq-recovery-core", default-features = false }
+soroban-sdk = "=30.0.0"
+
+[dev-dependencies]
+pq-recovery-core = { path = "../../crates/pq-recovery-core", default-features = true }
+soroban-sdk = { version = "=30.0.0", features = ["testutils"] }
+stark-verifier = { path = "../verifier" }
+fips204 = "0.5.1"
+hex = "0.4.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+wasmparser = "0.219"

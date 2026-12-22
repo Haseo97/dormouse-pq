@@ -27,35 +27,56 @@ export function getDefaultProverHostPath() {
   return path.join(repoRoot, "zkvm", "target", "release", "pq-recovery-host");
 }
 
+export function getDefaultStarkProverPath() {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  return path.join(repoRoot, "stark", "prover", "target", "release", "dormouse-stark-prover");
+}
+
 export function runHostBinary({
-  envVars,
+  envVars = {},
+  args = [],
+  stdinInput = null,
   proverBin = null,
+  defaultBinPath = getDefaultProverHostPath(),
+  buildHint = "cargo build --release --manifest-path zkvm/Cargo.toml",
   wslDistro = "Ubuntu",
   captureStdout = false,
 }) {
-  const defaultProverHostPath = getDefaultProverHostPath();
-  const stdio = captureStdout ? ["ignore", "pipe", "inherit"] : "inherit";
+  const stdinMode = stdinInput !== null && stdinInput !== undefined ? "pipe" : "ignore";
+  const stdoutMode = captureStdout ? "pipe" : "inherit";
+  const stdio = [stdinMode, stdoutMode, "inherit"];
 
   if (os.platform() === "win32") {
-    const wslEnvList = Object.keys(envVars).join(":");
+    const envKeys = Object.keys(envVars);
+    const wslEnvList = envKeys.join(":");
     let proverWslPath;
     if (proverBin) {
       proverWslPath = /^[A-Za-z]:[\\/]/.test(proverBin)
         ? toWslPath(proverBin)
         : proverBin;
     } else {
-      if (!fs.existsSync(defaultProverHostPath)) {
+      if (!fs.existsSync(defaultBinPath)) {
         throw new Error(
-          `Built prover binary not found at ${defaultProverHostPath}.\n` +
+          `Built prover binary not found at ${defaultBinPath}.\n` +
             `Build it inside WSL2 with:\n` +
-            `  cargo build --release --manifest-path zkvm/Cargo.toml\n` +
+            `  ${buildHint}\n` +
             `Or pass a custom WSL/Linux binary path with --prover-bin <path>.`
         );
       }
-      proverWslPath = toWslPath(defaultProverHostPath);
+      proverWslPath = toWslPath(defaultBinPath);
     }
 
     const escapedProver = `'${proverWslPath.replace(/'/g, `'\\''`)}'`;
+    const escapedArgs = args
+      .map((a) => `'${String(a).replace(/'/g, `'\\''`)}'`)
+      .join(" ");
+    const execCmd = escapedArgs ? `exec ${escapedProver} ${escapedArgs}` : `exec ${escapedProver}`;
+
+    const env = { ...process.env, ...envVars };
+    if (wslEnvList) {
+      env.WSLENV = process.env.WSLENV ? `${process.env.WSLENV}:${wslEnvList}` : wslEnvList;
+    }
+
     const proc = spawnSync(
       "wsl",
       [
@@ -66,34 +87,51 @@ export function runHostBinary({
         "-lc",
         `export PATH="$HOME/.cargo/bin:$HOME/.risc0/bin:$PATH"; ` +
           `if [ ! -x ${escapedProver} ]; then ` +
-          `echo "ERROR: Prover binary not found or not executable at ${proverWslPath}. Build it with 'cargo build --release --manifest-path zkvm/Cargo.toml' or pass --prover-bin <path>." >&2; exit 1; fi; ` +
-          `exec ${escapedProver}`,
+          `echo "ERROR: Prover binary not found or not executable at ${proverWslPath}. Build it with '${buildHint}' or pass --prover-bin <path>." >&2; exit 1; fi; ` +
+          execCmd,
       ],
       {
         stdio,
+        input: stdinInput ?? undefined,
         encoding: captureStdout ? "utf8" : undefined,
-        env: {
-          ...process.env,
-          ...envVars,
-          WSLENV: process.env.WSLENV ? `${process.env.WSLENV}:${wslEnvList}` : wslEnvList,
-        },
+        env,
       }
     );
     return proc;
   }
 
-  const binPath = proverBin ? path.resolve(proverBin) : defaultProverHostPath;
+  const binPath = proverBin ? path.resolve(proverBin) : defaultBinPath;
   if (!fs.existsSync(binPath)) {
     throw new Error(
       `Built prover binary not found at ${binPath}.\n` +
         `Build it with:\n` +
-        `  cargo build --release --manifest-path zkvm/Cargo.toml\n` +
+        `  ${buildHint}\n` +
         `Or pass a custom binary path with --prover-bin <path>.`
     );
   }
-  return spawnSync(binPath, [], {
+  return spawnSync(binPath, args, {
     stdio,
+    input: stdinInput ?? undefined,
     encoding: captureStdout ? "utf8" : undefined,
     env: { ...process.env, ...envVars },
+  });
+}
+
+export function runStarkProverBinary({
+  stdinJson = null,
+  args = [],
+  proverBin = null,
+  wslDistro = "Ubuntu",
+  captureStdout = false,
+}) {
+  return runHostBinary({
+    envVars: {},
+    args,
+    stdinInput: stdinJson,
+    proverBin,
+    defaultBinPath: getDefaultStarkProverPath(),
+    buildHint: "cargo build --release --manifest-path stark/prover/Cargo.toml",
+    wslDistro,
+    captureStdout,
   });
 }

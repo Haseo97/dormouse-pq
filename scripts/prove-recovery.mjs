@@ -29,10 +29,13 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { deriveSep5Keypair } from "./sep5.mjs";
-import { runHostBinary, toHostPath } from "./host-runner.mjs";
+import { runHostBinary, runStarkProverBinary, toHostPath } from "./host-runner.mjs";
 
 export const DEFAULT_TESTNET_REGISTRY =
   "CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V";
+export const DEFAULT_TESTNET_STARK_REGISTRY = "";
+export const STARK_PROOF_SYSTEM_ID = "s2-stark-k96-v1";
+export const STARK_DOMAIN_TAG = "dormouse-pq/stark-recovery/v0001";
 export const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
 export const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
 export const MAINNET_HORIZON = "https://horizon.stellar.org";
@@ -337,13 +340,174 @@ export async function assertRegistryMatchesBeforeProving(
   };
 }
 
+export function parseStarkProverConfigOutput(stdout) {
+  const text = String(stdout || "");
+  const psMatch = text.match(/PROOF_SYSTEM=(\S+)/);
+  const dtMatch = text.match(/DOMAIN_TAG=(\S+)/);
+  const ppMatch = text.match(/PREPROCESSED_ROOT_HEX=([0-9a-f]{64})/i);
+  if (!psMatch || !dtMatch || !ppMatch) {
+    throw new Error(
+      `REFUSED: Could not parse STARK prover --print-config output (${text.trim() || "<empty>"}).`
+    );
+  }
+  return {
+    proofSystem: psMatch[1],
+    domainTag: dtMatch[1],
+    preprocessedRootHex: ppMatch[1].toLowerCase(),
+  };
+}
+
+export function readStarkProverConfig({
+  proverBin = null,
+  wslDistro = "Ubuntu",
+  runStark = runStarkProverBinary,
+} = {}) {
+  const proc = runStark({
+    args: ["--print-config"],
+    proverBin,
+    wslDistro,
+    captureStdout: true,
+  });
+  if (proc.status !== 0) {
+    throw new Error(
+      `REFUSED: STARK prover binary failed while querying --print-config (exit code ${proc.status}).`
+    );
+  }
+  const cfg = parseStarkProverConfigOutput(proc.stdout);
+  if (cfg.proofSystem !== STARK_PROOF_SYSTEM_ID || cfg.domainTag !== STARK_DOMAIN_TAG) {
+    throw new Error(
+      `REFUSED: STARK prover config mismatch (got ${cfg.proofSystem} / ${cfg.domainTag}, expected ${STARK_PROOF_SYSTEM_ID} / ${STARK_DOMAIN_TAG}).`
+    );
+  }
+  return cfg;
+}
+
+export function buildStarkProverStdinPayload({
+  seed,
+  networkPassphrase,
+  registryAddress,
+  nonce,
+  pqKeyOutAbs,
+  useExistingPqKey = false,
+  outAbs,
+  mlDsaKeygenSeedHex = null,
+  hostPath = toHostPath,
+}) {
+  const payload = {
+    seed,
+    network_passphrase: networkPassphrase,
+    registry_address: registryAddress,
+    nonce: Number(nonce),
+    pq_key_path: hostPath(pqKeyOutAbs),
+    use_existing_pq_key: Boolean(useExistingPqKey),
+    out_path: hostPath(outAbs),
+  };
+  if (mlDsaKeygenSeedHex) {
+    payload.ml_dsa_keygen_seed_hex = mlDsaKeygenSeedHex;
+  }
+  return JSON.stringify(payload);
+}
+
+export async function fetchStarkRegistryPrecheckState(
+  registryAddress,
+  gAddress,
+  { rpcUrl = TESTNET_RPC_URL } = {}
+) {
+  const server = new rpc.Server(rpcUrl);
+  const pkVal = xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(gAddress)));
+  const [cfg, rawNonce] = await Promise.all([
+    simulateRegistryView(server, registryAddress, "get_config"),
+    simulateRegistryView(server, registryAddress, "get_nonce", [pkVal]),
+  ]);
+
+  const verifierAddress = cfg?.verifier ? String(cfg.verifier) : "";
+  const networkIdHex = cfg?.network_id
+    ? Buffer.from(cfg.network_id).toString("hex").toLowerCase()
+    : "";
+  if (!verifierAddress || !networkIdHex) {
+    throw new Error(`STARK recovery registry ${registryAddress} returned incomplete get_config`);
+  }
+  return {
+    verifierAddress,
+    networkIdHex,
+    onChainNonce: BigInt(rawNonce),
+  };
+}
+
+export async function assertStarkRegistryMatchesBeforeProving(
+  { networkPassphrase, targetNonce, registryAddress, gAddress },
+  {
+    fetchState = fetchStarkRegistryPrecheckState,
+    allowOffline = false,
+    warn = (msg) => console.warn(msg),
+  } = {}
+) {
+  if (!registryAddress || !StrKey.isValidContract(registryAddress)) {
+    throw new Error(
+      `REFUSED: Valid Soroban STARK recovery contract address (--registry C...) is required in --stark mode.`
+    );
+  }
+  let expectedNonce;
+  try {
+    expectedNonce = BigInt(String(targetNonce).trim());
+  } catch {
+    throw new Error(`REFUSED: Invalid --nonce value '${targetNonce}' (expected non-negative integer).`);
+  }
+  if (expectedNonce < 0n) {
+    throw new Error(`REFUSED: Invalid --nonce value '${targetNonce}' (must be >= 0).`);
+  }
+
+  let state;
+  try {
+    state = await fetchState(registryAddress, gAddress);
+  } catch (err) {
+    if (allowOffline) {
+      warn(
+        `WARNING: Could not reach Testnet STARK recovery contract ${registryAddress} (${err.message}). Proceeding ONLY because --allow-offline-check was set.`
+      );
+      return { checked: false };
+    }
+    throw new Error(
+      `REFUSED: Could not query Testnet STARK recovery contract ${registryAddress} before proving (${err.message}). Pass --allow-offline-check only if you are strictly offline.`
+    );
+  }
+
+  const expectedNetworkId = crypto
+    .createHash("sha256")
+    .update(networkPassphrase, "utf8")
+    .digest("hex");
+  const registryNetworkId = String(state.networkIdHex).trim().toLowerCase();
+  if (registryNetworkId !== expectedNetworkId) {
+    throw new Error(
+      `REFUSED: Network passphrase SHA-256 (${expectedNetworkId}) does not match STARK registry ${registryAddress} config.network_id (${registryNetworkId}).`
+    );
+  }
+
+  const onChainNonce = BigInt(state.onChainNonce);
+  if (onChainNonce !== expectedNonce) {
+    throw new Error(
+      `REFUSED: On-chain nonce for ${gAddress} on STARK registry ${registryAddress} is ${onChainNonce}, but --nonce ${expectedNonce} was requested. Re-run with --nonce ${onChainNonce}.`
+    );
+  }
+
+  return {
+    checked: true,
+    verifierAddress: state.verifierAddress,
+    networkIdHex: registryNetworkId,
+    onChainNonce,
+  };
+}
+
 export function parseArgs(argv) {
   const opts = {
     seed: null,
     mnemonic: null,
     accountIndex: 0,
     randomDemo: false,
+    stark: false,
+    useExistingPqKey: false,
     registry: DEFAULT_TESTNET_REGISTRY,
+    registryExplicit: false,
     networkPassphrase: TESTNET_PASSPHRASE,
     nonce: "0",
     out: "recovery-bundle.json",
@@ -359,8 +523,12 @@ export function parseArgs(argv) {
     else if (a === "--mnemonic") opts.mnemonic = argv[++i];
     else if (a === "--account-index") opts.accountIndex = Number(argv[++i]);
     else if (a === "--random-demo") opts.randomDemo = true;
-    else if (a === "--registry") opts.registry = argv[++i];
-    else if (a === "--network-passphrase") opts.networkPassphrase = argv[++i];
+    else if (a === "--stark") opts.stark = true;
+    else if (a === "--use-existing-pq-key") opts.useExistingPqKey = true;
+    else if (a === "--registry") {
+      opts.registry = argv[++i];
+      opts.registryExplicit = true;
+    } else if (a === "--network-passphrase") opts.networkPassphrase = argv[++i];
     else if (a === "--nonce") opts.nonce = String(argv[++i]);
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--pq-key-out") opts.pqKeyOut = argv[++i];
@@ -375,11 +543,13 @@ Options:
   --mnemonic "<words>|-"       BIP-39 mnemonic (derives SEP-5 m/44'/148'/x' locally), or '-' to read from stdin
   --account-index <n>          SEP-5 account index (default: 0)
   --random-demo                Generate a fresh disposable Testnet keypair and tag bundle as demo_only
-  --registry <C...>            Soroban RecoveryRegistry address (default: ${DEFAULT_TESTNET_REGISTRY})
+  --stark                      Use Stage 3 S-two Circle STARK prover (no Groth16; opens Ed25519 scalar — post-Ed25519 retirement / disposable Testnet only)
+  --use-existing-pq-key        (--stark) Reuse existing .pq-key.json at --pq-key-out instead of creating a new one
+  --registry <C...>            Soroban RecoveryRegistry address (default Groth16: ${DEFAULT_TESTNET_REGISTRY})
   --nonce <n>                  Target account nonce (default: 0)
   --out <path>                 Output public JSON bundle path (default: recovery-bundle.json)
   --pq-key-out <path>          Output path for the secret ML-DSA-44 key file (default: --out with .json -> .pq-key.json; refuses to overwrite)
-  --prover-bin <path>          Path to built pq-recovery-host binary (default: <repo>/zkvm/target/release/pq-recovery-host)
+  --prover-bin <path>          Path to prover binary (default: zkvm/target/release/pq-recovery-host, or stark/prover/target/release/dormouse-stark-prover with --stark)
   --wsl-distro <name>          WSL2 distro name on Windows (default: Ubuntu)
   --allow-offline-check        Allow running if Mainnet Horizon or Testnet registry RPC cannot connect
 `);
@@ -387,6 +557,9 @@ Options:
     } else {
       throw new Error(`Unknown option: ${a}`);
     }
+  }
+  if (opts.stark && !opts.registryExplicit) {
+    opts.registry = DEFAULT_TESTNET_STARK_REGISTRY;
   }
   return opts;
 }
@@ -397,19 +570,29 @@ async function main() {
   console.error("=========================================================================");
   console.error("DORMOUSE (dormouse-pq) — STELLAR TESTNET PROTOTYPE ONLY!");
   console.error("WARNING: NEVER USE A REAL MAINNET SEED OR MNEMONIC!");
-  console.error("Groth16/BN254 wrap is NOT quantum-safe. Proving runs locally (~5-7 min).");
+  if (opts.stark) {
+    console.error("MODE: Stage 3 S-two Circle STARK (no Groth16).");
+    console.error("WARNING: THIS PROOF OPENS THE ED25519 SCALAR (PRIVATE SCALAR) ON-CHAIN!");
+    console.error("ONLY for after Ed25519 retirement; disposable Testnet accounts ONLY.");
+    console.error("Blinding masks trace rows/rho; no formal ZK proof or cryptographic audit.");
+  } else {
+    console.error("Groth16/BN254 wrap is NOT quantum-safe. Proving runs locally (~5-7 min).");
+  }
   console.error("=========================================================================");
 
   assertSafeNetworkPassphrase(opts.networkPassphrase);
 
-  const pqKeyOutAbs = assertPqKeyOutDoesNotExist(resolvePqKeyOutPath(opts.out, opts.pqKeyOut));
+  const resolvedPqKeyOut = resolvePqKeyOutPath(opts.out, opts.pqKeyOut);
+  const pqKeyOutAbs = opts.useExistingPqKey
+    ? path.resolve(resolvedPqKeyOut)
+    : assertPqKeyOutDoesNotExist(resolvedPqKeyOut);
   warnIfPqKeyNotGitignored(pqKeyOutAbs);
   const { keypair, sourceKind } = await resolveKeypairFromOpts(opts);
 
   const gAddress = keypair.publicKey();
   console.error(`Target dormant account: ${gAddress} (source: ${sourceKind})`);
-  console.error(`Target registry:        ${opts.registry} (nonce=${opts.nonce})`);
-  console.error(`Secret PQ key output:   ${pqKeyOutAbs}`);
+  console.error(`Target registry:        ${opts.registry || "<missing>"} (nonce=${opts.nonce})`);
+  console.error(`Secret PQ key path:     ${pqKeyOutAbs}`);
 
   // Mainnet Horizon existence & balance safety guard
   const guard = await assertNotMainnetAccount(gAddress, {
@@ -417,6 +600,69 @@ async function main() {
   });
   if (guard.checked) {
     console.error("Safety check PASSED: account does not exist on Stellar Mainnet.");
+  }
+
+  const outAbs = path.resolve(opts.out);
+  fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+  fs.mkdirSync(path.dirname(pqKeyOutAbs), { recursive: true });
+
+  if (opts.stark) {
+    const starkCfg = readStarkProverConfig({
+      proverBin: opts.proverBin,
+      wslDistro: opts.wslDistro,
+    });
+    console.error(`STARK prover config:    ${starkCfg.proofSystem} (${starkCfg.domainTag})`);
+    const starkCheck = await assertStarkRegistryMatchesBeforeProving(
+      {
+        networkPassphrase: opts.networkPassphrase,
+        targetNonce: opts.nonce,
+        registryAddress: opts.registry,
+        gAddress,
+      },
+      { allowOffline: opts.allowOfflineCheck }
+    );
+    if (starkCheck.checked) {
+      console.error(
+        `STARK registry check PASSED: network_id and on-chain nonce (${starkCheck.onChainNonce}) match ${opts.registry}.`
+      );
+    }
+
+    const stdinJson = buildStarkProverStdinPayload({
+      seed: keypair.secret(),
+      networkPassphrase: opts.networkPassphrase,
+      registryAddress: opts.registry,
+      nonce: opts.nonce,
+      pqKeyOutAbs,
+      useExistingPqKey: opts.useExistingPqKey,
+      outAbs,
+      mlDsaKeygenSeedHex: process.env.ML_DSA_KEYGEN_SEED_HEX || null,
+    });
+
+    console.error("Starting local S-two Circle STARK prover (seed passed via stdin only)...");
+    const proc = runStarkProverBinary({
+      stdinJson,
+      proverBin: opts.proverBin,
+      wslDistro: opts.wslDistro,
+    });
+    if (proc.status !== 0) {
+      throw new Error(`STARK prover exited with code ${proc.status}`);
+    }
+
+    const bundle = JSON.parse(fs.readFileSync(outAbs, "utf8"));
+    const enriched = {
+      demo_only: opts.randomDemo,
+      warning: opts.randomDemo
+        ? "DEMO DATA ONLY — STARK Stage 3 prototype bundle (opens Ed25519 scalar; disposable Testnet seed only; never use with an active account)."
+        : "TESTNET STARK RECOVERY BUNDLE — opens Ed25519 scalar (post-Ed25519 retirement / disposable Testnet only; never use with an active account).",
+      key_source_kind: sourceKind,
+      generated_at_utc: new Date().toISOString(),
+      ...bundle,
+    };
+    fs.writeFileSync(outAbs, JSON.stringify(enriched, null, 2) + "\n");
+    console.error(`SUCCESS: Public STARK recovery bundle written to ${outAbs}`);
+    console.error(`SECRET ML-DSA-44 KEY FILE: ${pqKeyOutAbs}`);
+    console.error("Keep this file private and backed up — without it the recovered account cannot sign.");
+    return;
   }
 
   // Pre-proving registry compatibility check (IMAGE_ID, network_id, on-chain nonce)
@@ -441,10 +687,6 @@ async function main() {
       `Registry check PASSED: IMAGE_ID, network_id, and on-chain nonce (${registryCheck.onChainNonce}) match ${opts.registry}.`
     );
   }
-
-  const outAbs = path.resolve(opts.out);
-  fs.mkdirSync(path.dirname(outAbs), { recursive: true });
-  fs.mkdirSync(path.dirname(pqKeyOutAbs), { recursive: true });
 
   const envVars = {
     STELLAR_TEST_SECRET: keypair.secret(),

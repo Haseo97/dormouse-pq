@@ -13,12 +13,18 @@ import {
   assertPqKeyOutDoesNotExist,
   assertRegistryMatchesBeforeProving,
   assertSafeNetworkPassphrase,
+  assertStarkRegistryMatchesBeforeProving,
+  buildStarkProverStdinPayload,
   DEFAULT_TESTNET_REGISTRY,
   MAINNET_PASSPHRASE,
   parseArgs,
   parseProverImageIdOutput,
+  parseStarkProverConfigOutput,
+  readStarkProverConfig,
   resolveKeypairFromOpts,
   resolvePqKeyOutPath,
+  STARK_DOMAIN_TAG,
+  STARK_PROOF_SYSTEM_ID,
   TESTNET_PASSPHRASE,
   warnIfPqKeyNotGitignored,
 } from "./prove-recovery.mjs";
@@ -296,4 +302,108 @@ test("buildTtlLedgerKeys produces identical base64 XDR for all 11 entries as SDK
 
   assert.equal(actualKeys.length, 11);
   assert.deepEqual(actualKeys, expectedKeys);
+});
+
+test("prove-recovery --stark parses flags, verifies prover config, checks registry/nonce, and builds stdin payload", async () => {
+  const testnetNetworkId = crypto
+    .createHash("sha256")
+    .update(TESTNET_PASSPHRASE, "utf8")
+    .digest("hex");
+
+  const opts = parseArgs([
+    "--stark",
+    "--random-demo",
+    "--registry",
+    DEFAULT_TESTNET_REGISTRY,
+    "--nonce",
+    "2",
+  ]);
+  assert.equal(opts.stark, true);
+  assert.equal(opts.registry, DEFAULT_TESTNET_REGISTRY);
+  assert.equal(opts.nonce, "2");
+
+  // --print-config parser + mismatch rejection
+  const validOut = `PROOF_SYSTEM=${STARK_PROOF_SYSTEM_ID}\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nPREPROCESSED_ROOT_HEX=${"aa".repeat(32)}\n`;
+  const parsed = parseStarkProverConfigOutput(validOut);
+  assert.equal(parsed.proofSystem, STARK_PROOF_SYSTEM_ID);
+  assert.equal(parsed.domainTag, STARK_DOMAIN_TAG);
+
+  assert.throws(
+    () =>
+      readStarkProverConfig({
+        runStark: () => ({
+          status: 0,
+          stdout: `PROOF_SYSTEM=wrong\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nPREPROCESSED_ROOT_HEX=${"aa".repeat(32)}\n`,
+        }),
+      }),
+    /REFUSED:.*STARK prover config mismatch/i
+  );
+
+  // Missing contract address rejected
+  await assert.rejects(
+    () =>
+      assertStarkRegistryMatchesBeforeProving({
+        networkPassphrase: TESTNET_PASSPHRASE,
+        targetNonce: "0",
+        registryAddress: "",
+        gAddress: "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6",
+      }),
+    /REFUSED:.*Valid Soroban STARK recovery contract address/i
+  );
+
+  // Matching network_id and nonce passes
+  const ok = await assertStarkRegistryMatchesBeforeProving(
+    {
+      networkPassphrase: TESTNET_PASSPHRASE,
+      targetNonce: "0",
+      registryAddress: DEFAULT_TESTNET_REGISTRY,
+      gAddress: "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6",
+    },
+    {
+      fetchState: async () => ({
+        verifierAddress: DEFAULT_TESTNET_REGISTRY,
+        networkIdHex: testnetNetworkId,
+        onChainNonce: 0n,
+      }),
+    }
+  );
+  assert.equal(ok.checked, true);
+  assert.equal(ok.onChainNonce, 0n);
+
+  // Nonce mismatch rejected
+  await assert.rejects(
+    () =>
+      assertStarkRegistryMatchesBeforeProving(
+        {
+          networkPassphrase: TESTNET_PASSPHRASE,
+          targetNonce: "0",
+          registryAddress: DEFAULT_TESTNET_REGISTRY,
+          gAddress: "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6",
+        },
+        {
+          fetchState: async () => ({
+            verifierAddress: DEFAULT_TESTNET_REGISTRY,
+            networkIdHex: testnetNetworkId,
+            onChainNonce: 1n,
+          }),
+        }
+      ),
+    /REFUSED:.*On-chain nonce.*is 1.*--nonce 1/i
+  );
+
+  // Stdin JSON payload carries seed via stdin (never CLI args) and translates paths cleanly
+  const payloadStr = buildStarkProverStdinPayload({
+    seed: "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN",
+    networkPassphrase: TESTNET_PASSPHRASE,
+    registryAddress: DEFAULT_TESTNET_REGISTRY,
+    nonce: "0",
+    pqKeyOutAbs: "/tmp/test.pq-key.json",
+    outAbs: "/tmp/test.json",
+    hostPath: (p) => p,
+  });
+  const payload = JSON.parse(payloadStr);
+  assert.equal(payload.seed, "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN");
+  assert.equal(payload.nonce, 0);
+  assert.equal(payload.pq_key_path, "/tmp/test.pq-key.json");
+  assert.equal(payload.out_path, "/tmp/test.json");
 });
