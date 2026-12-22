@@ -18,6 +18,11 @@ import {
   RECORDED_ACCOUNT,
   REGISTRY_V2_CONTRACT,
   REGISTRY_V2_WASM_HASH,
+  STARK_RECORDED_ACCOUNT,
+  STARK_RECOVERY_CONTRACT,
+  STARK_RECOVERY_WASM_HASH,
+  STARK_VERIFIER_CONTRACT,
+  STARK_VERIFIER_WASM_HASH,
   TESTNET_RPC_URL,
   VERIFIER_CONTRACT,
   VERIFIER_WASM_HASH,
@@ -38,11 +43,20 @@ const REGISTER_RECOVERY_TX =
   "2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675";
 const VERIFY_BOUND_SIG_TX =
   "94860b8515042d8bf8b1330de6e2457859c840d3c751e912be5e4bbf1f80a52b";
+const STARK_REGISTER_RECOVERY_TX =
+  "187fbbd0004493ef8038a4aaed64828a71ee5060012bc985e88ec1f465285576";
+const EXPECTED_STARK_BOUND_LEDGER = 6390180;
+const STARK_MIN_TTL_LEDGER = 7_083_268;
+const EXPECTED_STARK_REGISTRY_ID = crypto
+  .createHash("sha256")
+  .update(STARK_RECOVERY_CONTRACT, "utf8")
+  .digest("hex");
 
 const TTL_WARN_DAYS = 2;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const demoBundlePath = path.resolve(__dirname, "../demo/testnet-demo-bundle.json");
+const starkDemoBundlePath = path.resolve(__dirname, "../demo/stark-demo-bundle.json");
 
 let passCount = 0;
 let warnCount = 0;
@@ -255,12 +269,144 @@ async function main() {
     report("FAIL", "Official demo bundle nonce check", err.message);
   }
 
-  // 6. TTL remaining for all 11 entries; WARN if < 2 days, FAIL if missing
+  // 6. Stage 3 S-two STARK contracts, config, live tx, binding, and unspent demo nonce
+  await checkContractAndWasm(
+    server,
+    "STARK Verifier",
+    STARK_VERIFIER_CONTRACT,
+    STARK_VERIFIER_WASM_HASH
+  );
+  await checkContractAndWasm(
+    server,
+    "STARK Recovery",
+    STARK_RECOVERY_CONTRACT,
+    STARK_RECOVERY_WASM_HASH
+  );
+
+  try {
+    const scfg = await simulateReadOnly(server, STARK_RECOVERY_CONTRACT, "get_config");
+    const sVerifier = String(scfg?.verifier ?? "");
+    const sNetworkId = scfg?.network_id ? Buffer.from(scfg.network_id).toString("hex") : "";
+    const sRegistryId = scfg?.registry_id ? Buffer.from(scfg.registry_id).toString("hex") : "";
+
+    if (sVerifier === STARK_VERIFIER_CONTRACT) {
+      report("PASS", "STARK Recovery config.verifier", sVerifier);
+    } else {
+      report(
+        "FAIL",
+        "STARK Recovery config.verifier",
+        `expected ${STARK_VERIFIER_CONTRACT}, got ${sVerifier}`
+      );
+    }
+
+    if (sNetworkId === EXPECTED_NETWORK_ID) {
+      report("PASS", "STARK Recovery config.network_id", `${sNetworkId} (Testnet)`);
+    } else {
+      report(
+        "FAIL",
+        "STARK Recovery config.network_id",
+        `expected ${EXPECTED_NETWORK_ID}, got ${sNetworkId}`
+      );
+    }
+
+    if (sRegistryId === EXPECTED_STARK_REGISTRY_ID) {
+      report("PASS", "STARK Recovery config.registry_id", `${sRegistryId} (SHA-256 of contract ID)`);
+    } else {
+      report(
+        "FAIL",
+        "STARK Recovery config.registry_id",
+        `expected ${EXPECTED_STARK_REGISTRY_ID}, got ${sRegistryId}`
+      );
+    }
+  } catch (err) {
+    report("FAIL", "STARK Recovery get_config", err.message);
+  }
+
+  await checkTxSuccess(server, "Recorded STARK register_recovery tx", STARK_REGISTER_RECOVERY_TX);
+
+  try {
+    const starkRecPk = xdr.ScVal.scvBytes(
+      Buffer.from(StrKey.decodeEd25519PublicKey(STARK_RECORDED_ACCOUNT))
+    );
+    const [sBinding, sNonceRaw] = await Promise.all([
+      simulateReadOnly(server, STARK_RECOVERY_CONTRACT, "get_binding", [starkRecPk]),
+      simulateReadOnly(server, STARK_RECOVERY_CONTRACT, "get_nonce", [starkRecPk]),
+    ]);
+    const sNonce = Number(sNonceRaw);
+
+    if (
+      sBinding &&
+      typeof sBinding === "object" &&
+      Number(sBinding.bound_at_ledger) === EXPECTED_STARK_BOUND_LEDGER
+    ) {
+      const pkHash = sBinding.ml_dsa_pubkey_hash
+        ? Buffer.from(sBinding.ml_dsa_pubkey_hash).toString("hex")
+        : "";
+      report(
+        "PASS",
+        `STARK recorded binding (${STARK_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+        `exists (bound_at_ledger=${sBinding.bound_at_ledger}, ml_dsa_pk_hash=${pkHash.slice(0, 12)}...)`
+      );
+    } else {
+      report(
+        "FAIL",
+        `STARK recorded binding (${STARK_RECORDED_ACCOUNT})`,
+        `expected bound_at_ledger=${EXPECTED_STARK_BOUND_LEDGER}, got ${JSON.stringify(sBinding)}`
+      );
+    }
+
+    if (sNonce === 1) {
+      report(
+        "PASS",
+        `STARK recorded account get_nonce (${STARK_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+        "nonce == 1"
+      );
+    } else {
+      report(
+        "FAIL",
+        `STARK recorded account get_nonce (${STARK_RECORDED_ACCOUNT})`,
+        `expected 1, got ${sNonce}`
+      );
+    }
+  } catch (err) {
+    report("FAIL", "STARK recorded account binding/nonce check", err.message);
+  }
+
+  try {
+    const starkDemo = JSON.parse(fs.readFileSync(starkDemoBundlePath, "utf8"));
+    const starkDemoPk = xdr.ScVal.scvBytes(Buffer.from(starkDemo.ed25519_pubkey_hex, "hex"));
+    const starkDemoNonce = Number(
+      await simulateReadOnly(server, STARK_RECOVERY_CONTRACT, "get_nonce", [starkDemoPk])
+    );
+    if (starkDemoNonce === 0) {
+      report(
+        "PASS",
+        `STARK demo bundle nonce (${starkDemo.stellar_g_address.slice(0, 10)}...)`,
+        "nonce == 0 (UNSPENT)"
+      );
+    } else {
+      report(
+        "FAIL",
+        `STARK demo bundle nonce (${starkDemo.stellar_g_address})`,
+        `expected 0 (UNSPENT), got ${starkDemoNonce}`
+      );
+    }
+  } catch (err) {
+    report("FAIL", "STARK demo bundle nonce check", err.message);
+  }
+
+  // 7. TTL remaining for all 17 entries (11 original + 6 STARK >= 7,083,268)
   try {
     const ttl = await inspectTtlEntries(server);
     for (const row of ttl.rows) {
       if (!row.found) {
         report("FAIL", `TTL: ${row.name}`, "MISSING / ARCHIVED");
+      } else if (row.stark && row.liveUntilLedger < STARK_MIN_TTL_LEDGER) {
+        report(
+          "FAIL",
+          `TTL: ${row.name}`,
+          `liveUntil=${row.liveUntilLedger} < required ${STARK_MIN_TTL_LEDGER} (2027-01-31)`
+        );
       } else if (row.daysRemaining < TTL_WARN_DAYS) {
         report(
           "WARN",

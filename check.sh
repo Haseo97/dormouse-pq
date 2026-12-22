@@ -2,10 +2,11 @@
 set -uo pipefail
 
 WITH_ZKVM=0
+WITH_STARK=0
 
 usage() {
   cat <<'EOF'
-Usage: ./check.sh [--with-zkvm]
+Usage: ./check.sh [--with-zkvm] [--with-stark]
 
 Runs Dormouse offline verification checks (read-only toward Stellar networks;
 no Stellar identity and no on-chain transactions required):
@@ -16,8 +17,10 @@ no Stellar identity and no on-chain transactions required):
   5. Random @stellar/stellar-sdk keypair parity (verify-stellar-sdk-parity.mjs)
 
 Options:
-  --with-zkvm   Also run group 6: cargo test --manifest-path zkvm/Cargo.toml
+  --with-zkvm   Also run zkVM ELF execution tests: cargo test --manifest-path zkvm/Cargo.toml
                 (requires Linux x86_64 or WSL2 Ubuntu with rzup)
+  --with-stark  Also run STARK contract tests (stable Rust) and STARK prover B.1-B.5 tests
+                (when pinned nightly-2026-01-15 toolchain is installed)
   -h, --help    Show this help message
 EOF
 }
@@ -26,6 +29,9 @@ for arg in "$@"; do
   case "$arg" in
     --with-zkvm)
       WITH_ZKVM=1
+      ;;
+    --with-stark)
+      WITH_STARK=1
       ;;
     -h|--help)
       usage
@@ -136,6 +142,17 @@ run_group "5. Stellar SDK parity" node scripts/verify-stellar-sdk-parity.mjs
 # 6. Optional zkVM guest/host ELF execution tests
 if [ "$WITH_ZKVM" -eq 1 ]; then
   run_group "6. zkVM ELF execution tests" cargo test --manifest-path zkvm/Cargo.toml
+fi
+
+# 7. Optional STARK contract & prover tests
+if [ "$WITH_STARK" -eq 1 ]; then
+  run_group "STARK contracts & stwo (cargo test)" cargo test --manifest-path stark/Cargo.toml
+  if command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
+    run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
+  else
+    echo ""
+    echo "[NOTE] Skipping stark/prover nightly tests: rustup toolchain 'nightly-2026-01-15' not installed in this shell."
+  fi
 fi
 
 TOTAL_END="$(now_ms)"

@@ -12,6 +12,28 @@ export const VERIFIER_V32_CONTRACT =
 export const PINNED_IMAGE_ID =
   "2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8";
 
+export const STARK_VERIFIER_CONTRACT =
+  "CC6K2QPFWI7KSQR5RKSDYSWFBLR5GJLNGWC6V2O2EVTG7O4S2KSVOKYK";
+export const STARK_RECOVERY_CONTRACT =
+  "CBQXTUXBXSJFNXEQ2LKGCSDNA3SCEOQUTBMLHYL4ONQRMFOYBXEJLUYE";
+export const STARK_PREPROCESSED_ROOT =
+  "036cd410a78339e8264470024bea82e3165f65fd037fe9e447e1e93331560ebc";
+export const STARK_PROOF_SYSTEM = "s2-stark-j96_b8_q22_p16-v1";
+
+export const STARK_RECORDED_TX = {
+  label: "register_recovery (Stage 3 S-two STARK)",
+  badge: "RECORDED · SUCCESS",
+  account: "GB6IQLAZVBNQGZE6B44N6NZQ3FHZ7VTXNXDNVW2KFK2R7WXPKSUWJPCQ",
+  txHash: "187fbbd0004493ef8038a4aaed64828a71ee5060012bc985e88ec1f465285576",
+  ledger: 6390180,
+  cpuInsns: "260,175,069 (65.0% of 400M)",
+  txSizeBytes: "88,484 B (67.0% of 132,096 B)",
+  feeCharged: "1,186,013 stroops (0.1186013 XLM)",
+  proofSizeBytes: "83,852 B",
+  provingTime: "0.84 s (~168 MiB peak RAM)",
+  note: "Verified on-chain by StarkVerifierContract (S-two circle FRI over M31 with Keccak-256 Merkle & Fiat-Shamir, no BN254 pairing) + CAP-87 ML-DSA-44 challenge; nonce 0 -> 1.",
+};
+
 export interface RecordedTxItem {
   id: string;
   label: string;

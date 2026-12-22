@@ -38,6 +38,17 @@ export const RECORDED_ACCOUNT =
 export const GCL44XS7_ACCOUNT =
   "GCL44XS7Q3CBZ4VVEVM4KWDRAZ4QRTQYGZFIYU52LOPLPUGPKOJ35G63";
 
+export const STARK_VERIFIER_CONTRACT =
+  "CC6K2QPFWI7KSQR5RKSDYSWFBLR5GJLNGWC6V2O2EVTG7O4S2KSVOKYK";
+export const STARK_VERIFIER_WASM_HASH =
+  "761edddc15f40b9e737a2167f4883ea9102cfd515536efbbd2345f2146f213fe";
+export const STARK_RECOVERY_CONTRACT =
+  "CBQXTUXBXSJFNXEQ2LKGCSDNA3SCEOQUTBMLHYL4ONQRMFOYBXEJLUYE";
+export const STARK_RECOVERY_WASM_HASH =
+  "0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60";
+export const STARK_RECORDED_ACCOUNT =
+  "GB6IQLAZVBNQGZE6B44N6NZQ3FHZ7VTXNXDNVW2KFK2R7WXPKSUWJPCQ";
+
 const SECONDS_PER_LEDGER = 5;
 const FALLBACK_EXTEND_TO = 120_000;
 const SAFETY_MARGIN_LEDGERS = 100;
@@ -49,8 +60,13 @@ export function buildTtlLedgerKeys() {
   const verifierScAddr = Address.fromString(VERIFIER_CONTRACT).toScAddress();
   const registryScAddr = Address.fromString(REGISTRY_V2_CONTRACT).toScAddress();
   const recoveryPinScAddr = Address.fromString(RECOVERY_PIN_CONTRACT).toScAddress();
+  const starkVerifierScAddr = Address.fromString(STARK_VERIFIER_CONTRACT).toScAddress();
+  const starkRecoveryScAddr = Address.fromString(STARK_RECOVERY_CONTRACT).toScAddress();
   const recordedPubkeyBytes = Buffer.from(StrKey.decodeEd25519PublicKey(RECORDED_ACCOUNT));
   const gclPubkeyBytes = Buffer.from(StrKey.decodeEd25519PublicKey(GCL44XS7_ACCOUNT));
+  const starkRecordedPubkeyBytes = Buffer.from(
+    StrKey.decodeEd25519PublicKey(STARK_RECORDED_ACCOUNT)
+  );
 
   return [
     {
@@ -172,6 +188,74 @@ export function buildTtlLedgerKeys() {
         })
       ),
     },
+    {
+      name: "STARK Verifier instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkVerifierScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Verifier WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_VERIFIER_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "STARK Recovery instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkRecoveryScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Recovery WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_RECOVERY_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "STARK Binding (GB6IQLAZ...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Binding"),
+            xdr.ScVal.scvBytes(starkRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Nonce (GB6IQLAZ...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(starkRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
   ];
 }
 
@@ -219,6 +303,7 @@ export async function inspectTtlEntries(server) {
     if (!found || found.liveUntilLedgerSeq === undefined) {
       return {
         name: spec.name,
+        stark: Boolean(spec.stark),
         found: false,
         liveUntilLedger: null,
         ledgersRemaining: null,
@@ -233,6 +318,7 @@ export async function inspectTtlEntries(server) {
     const approxExpiryUtc = new Date(nowMs + secondsRemaining * 1000).toISOString();
     return {
       name: spec.name,
+      stark: Boolean(spec.stark),
       found: true,
       liveUntilLedger,
       ledgersRemaining,
@@ -310,7 +396,7 @@ function printUsage() {
       "  node scripts/extend-ttl.mjs --source <stellar-cli-testnet-identity> [--simulate-only] [--entries 1,2,...] [--extend-to <ledgers>]",
       "  STELLAR_SECRET_KEY=S... node scripts/extend-ttl.mjs",
       "",
-      "Extends TTL for all 11 Dormouse Testnet Soroban entries (automatically splitting",
+      "Extends TTL for all 17 Dormouse Testnet Soroban entries (automatically splitting",
       "into multiple ExtendFootprintTTL transactions if a single batch exceeds the u32 safety budget):",
       "   1. Verifier instance           (CAE74...CFRM)",
       "   2. Verifier WASM code          (c9066...c5a8)",
@@ -323,6 +409,12 @@ function printUsage() {
       "   9. Pin record                  (GDAYWOPT...)",
       "  10. Recorded Binding            (GCL44XS7...)",
       "  11. Recorded Nonce              (GCL44XS7...)",
+      "  12. STARK Verifier instance     (CC6K2...OKYK)",
+      "  13. STARK Verifier WASM code    (761ed...13fe)",
+      "  14. STARK Recovery instance     (CBQXT...LUYE)",
+      "  15. STARK Recovery WASM code    (0fb1d...4f60)",
+      "  16. STARK Binding               (GB6IQLAZ...)",
+      "  17. STARK Nonce                 (GB6IQLAZ...)",
     ].join("\n")
   );
 }

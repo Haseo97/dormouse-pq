@@ -291,7 +291,7 @@ test("pinned zkvm/artifacts/pq-recovery-guest.bin has expected size and SHA-256"
   );
 });
 
-test("buildTtlLedgerKeys produces identical base64 XDR for all 11 entries as SDK 14.6.1", () => {
+test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 6 STARK entries (17 total)", () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const fixturePath = path.resolve(__dirname, "./fixtures/ttl-ledger-keys-sdk14.json");
   const expectedKeys = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
@@ -300,8 +300,19 @@ test("buildTtlLedgerKeys produces identical base64 XDR for all 11 entries as SDK
     xdr_base64: entry.key.toXdr("base64"),
   }));
 
-  assert.equal(actualKeys.length, 11);
-  assert.deepEqual(actualKeys, expectedKeys);
+  assert.equal(actualKeys.length, 17);
+  assert.deepEqual(actualKeys.slice(0, 11), expectedKeys);
+  assert.deepEqual(
+    actualKeys.slice(11).map((e) => e.name),
+    [
+      "STARK Verifier instance",
+      "STARK Verifier WASM code",
+      "STARK Recovery instance",
+      "STARK Recovery WASM code",
+      "STARK Binding (GB6IQLAZ...)",
+      "STARK Nonce (GB6IQLAZ...)",
+    ]
+  );
 });
 
 test("prove-recovery --stark parses flags, verifies prover config, checks registry/nonce, and builds stdin payload", async () => {

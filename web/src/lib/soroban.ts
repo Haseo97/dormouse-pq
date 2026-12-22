@@ -14,6 +14,7 @@ import { mapSorobanRecoveryError, type MappedRecoveryError } from "@client/error
 import {
   RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
+  STARK_RECOVERY_CONTRACT,
   TESTNET_FRIENDBOT_URL,
   TESTNET_RPC_URL,
 } from "../data/recordedEvidence";
@@ -73,12 +74,50 @@ export interface SimulationOutcome {
   cpuInstructions?: number;
   cpuPctOfLimit?: number;
   writeBytes?: number;
+  txXdrBytes?: number;
   minResourceFeeStroops?: number;
   estimatedTotalFeeStroops?: number;
   estimatedTotalXlm?: string;
   latestLedger?: number;
   error?: MappedRecoveryError;
 }
+
+export interface StarkRecoveryBundle {
+  proof_system: string;
+  stellar_g_address: string;
+  ed25519_pubkey_hex: string;
+  scalar_hex: string;
+  ml_dsa_pubkey_hex: string;
+  ml_dsa_pubkey_hash_hex: string;
+  ml_dsa_signature_hex: string;
+  ml_dsa_context_hex: string;
+  post_action_msg_hex: string;
+  post_action_ctx_hex: string;
+  post_action_sig_hex: string;
+  proof_hex: string;
+  journal_hex: string;
+  journal_digest_hex: string;
+  registry_address: string;
+  registry_id_hex: string;
+  network_passphrase: string;
+  network_id_hex: string;
+  nonce: number;
+  benchmarks?: {
+    stark_time_secs: number;
+    verify_native_ms: number;
+    proof_bytes: number;
+  };
+}
+
+export type StarkAttackId =
+  | "frontrun"
+  | "replay"
+  | "wrong_account"
+  | "wrong_network"
+  | "wrong_registry"
+  | "tampered_proof"
+  | "unclamped_scalar"
+  | "corrupt_ml_dsa_sig";
 
 export interface SubmitOutcome {
   ok: boolean;
@@ -550,6 +589,147 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
     return {
       ok: false,
       error: mapSorobanRecoveryError(err),
+    };
+  }
+}
+
+export const TESTNET_TX_SIZE_LIMIT = 132_096;
+
+function mapStarkSimulationError(rawErr: unknown): MappedRecoveryError {
+  const mapped = mapSorobanRecoveryError(rawErr);
+  if (mapped.code === "INVALID_ZK_PROOF") {
+    return {
+      ...mapped,
+      title: "STARK proof or scalar check rejected",
+      message:
+        "StarkVerifierContract rejected the S-two STARK proof or Ed25519 scalar check (tampered proof, unclamped scalar, wrong public key, or mismatched journal digest).",
+    };
+  }
+  return mapped;
+}
+
+function buildStarkRegisterArgs(params: {
+  ed25519_pubkey_hex: string;
+  scalar_hex: string;
+  ml_dsa_pubkey_hex: string;
+  ml_dsa_signature_hex: string;
+  journal_hex: string;
+  proof_hex: string;
+}): xdr.ScVal[] {
+  return [
+    toScBytes(params.ed25519_pubkey_hex),
+    toScBytes(params.scalar_hex),
+    toScBytes(params.ml_dsa_pubkey_hex),
+    toScBytes(params.ml_dsa_signature_hex),
+    toScBytes(params.journal_hex),
+    toScBytes(params.proof_hex),
+  ];
+}
+
+export async function simulateStarkRegisterRecovery(
+  bundle: StarkRecoveryBundle
+): Promise<SimulationOutcome> {
+  const tx = buildContractTx(
+    SIM_SOURCE_KEY,
+    "0",
+    STARK_RECOVERY_CONTRACT,
+    "register_recovery",
+    buildStarkRegisterArgs(bundle)
+  );
+
+  try {
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return {
+        ok: false,
+        latestLedger: sim.latestLedger,
+        error: mapStarkSimulationError(sim.error),
+      };
+    }
+    const parsed = parseSimSuccess(sim);
+    const assembled = rpc.assembleTransaction(tx, sim).build();
+    const txXdrBytes = assembled.toEnvelope().toXDR().length;
+    return {
+      ...parsed,
+      txXdrBytes,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapStarkSimulationError(err),
+    };
+  }
+}
+
+export async function simulateStarkAttackScenario(
+  bundle: StarkRecoveryBundle,
+  attack: StarkAttackId
+): Promise<SimulationOutcome> {
+  const mutated = {
+    ed25519_pubkey_hex: bundle.ed25519_pubkey_hex,
+    scalar_hex: bundle.scalar_hex,
+    ml_dsa_pubkey_hex: bundle.ml_dsa_pubkey_hex,
+    ml_dsa_signature_hex: bundle.ml_dsa_signature_hex,
+    journal_hex: bundle.journal_hex,
+    proof_hex: bundle.proof_hex,
+  };
+
+  switch (attack) {
+    case "frontrun":
+      mutated.ml_dsa_pubkey_hex = flipHexByte(bundle.ml_dsa_pubkey_hex, 0);
+      break;
+    case "replay":
+      mutated.journal_hex = flipHexByte(bundle.journal_hex, 195);
+      break;
+    case "wrong_account":
+      mutated.ed25519_pubkey_hex = flipHexByte(bundle.ed25519_pubkey_hex, 0);
+      break;
+    case "wrong_network":
+      mutated.journal_hex = flipHexByte(bundle.journal_hex, 124);
+      break;
+    case "wrong_registry":
+      mutated.journal_hex = flipHexByte(bundle.journal_hex, 156);
+      break;
+    case "tampered_proof": {
+      const proofBytes = hexToUint8Array(bundle.proof_hex);
+      const mid = Math.floor(proofBytes.length / 2);
+      proofBytes[mid] ^= 0x01;
+      mutated.proof_hex = uint8ArrayToHex(proofBytes);
+      break;
+    }
+    case "unclamped_scalar": {
+      const scBytes = hexToUint8Array(bundle.scalar_hex);
+      scBytes[0] |= 0x01;
+      mutated.scalar_hex = uint8ArrayToHex(scBytes);
+      break;
+    }
+    case "corrupt_ml_dsa_sig":
+      mutated.ml_dsa_signature_hex = flipHexByte(bundle.ml_dsa_signature_hex, 0);
+      break;
+  }
+
+  const tx = buildContractTx(
+    SIM_SOURCE_KEY,
+    "0",
+    STARK_RECOVERY_CONTRACT,
+    "register_recovery",
+    buildStarkRegisterArgs(mutated)
+  );
+
+  try {
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return {
+        ok: false,
+        latestLedger: sim.latestLedger,
+        error: mapStarkSimulationError(sim.error),
+      };
+    }
+    return parseSimSuccess(sim);
+  } catch (err) {
+    return {
+      ok: false,
+      error: mapStarkSimulationError(err),
     };
   }
 }

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import demoBundleJson from "@demo/testnet-demo-bundle.json";
+import starkDemoBundleJson from "@demo/stark-demo-bundle.json";
 import {
   EXPLORER_CONTRACT_BASE,
   EXPLORER_TX_BASE,
@@ -8,6 +9,10 @@ import {
   RECORDED_TESTNET_TXS,
   RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
+  STARK_PREPROCESSED_ROOT,
+  STARK_RECORDED_TX,
+  STARK_RECOVERY_CONTRACT,
+  STARK_VERIFIER_CONTRACT,
   VERIFIER_V32_CONTRACT,
 } from "./data/recordedEvidence";
 import { JUDGE_BUNDLES, type JudgeBundleEntry } from "./data/judgeBundles";
@@ -17,13 +22,18 @@ import {
   type RecoveryBundle,
   type RecoveryPinStatus,
   type SimulationOutcome,
+  type StarkAttackId,
+  type StarkRecoveryBundle,
   type SubmitOutcome,
+  TESTNET_TX_SIZE_LIMIT,
   fetchAccountNonce,
   fetchOnChainStatus,
   fetchRecoveryPinStatus,
   shortMiddle,
   simulateAttackScenario,
   simulateRegisterRecovery,
+  simulateStarkAttackScenario,
+  simulateStarkRegisterRecovery,
   simulateVerifyBoundSignature,
   submitRegisterRecoveryWithEphemeralTestnetPayer,
 } from "./lib/soroban";
@@ -41,6 +51,7 @@ import { MAX_BUNDLE_FILE_BYTES, validateRecoveryBundle } from "./lib/validateBun
 import AddressCheckerDialog from "./components/AddressCheckerDialog";
 
 const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
+const STARK_DEMO_BUNDLE = starkDemoBundleJson as StarkRecoveryBundle;
 const RECORDED_REGISTER_TX = RECORDED_TESTNET_TXS[0];
 const RECORDED_ACCOUNT_JOURNAL: DecodedCanonicalJournal = {
   version: 1,
@@ -111,6 +122,72 @@ const ATTACK_SPECS: AttackSpec[] = [
   },
 ];
 
+interface StarkAttackSpec {
+  id: StarkAttackId;
+  title: string;
+  description: string;
+  expectedCode: string;
+}
+
+const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
+  {
+    id: "frontrun",
+    title: "Front-Running (Swap ML-DSA Public Key)",
+    description:
+      "Substitutes a different ML-DSA-44 public key while reusing the demo bundle's journal and STARK proof.",
+    expectedCode: "Error(Contract, #10) · ML_DSA_KEY_MISMATCH",
+  },
+  {
+    id: "replay",
+    title: "Replay Attack (Stale / Mismatched Nonce)",
+    description:
+      "Mutates the journal nonce byte so it disagrees with the account's current on-chain counter.",
+    expectedCode: "Error(Contract, #13) · NONCE_MISMATCH",
+  },
+  {
+    id: "wrong_account",
+    title: "Wrong Account (Ed25519 Address Mismatch)",
+    description:
+      "Claims a different Ed25519 public key against the demo bundle's canonical 196-byte journal.",
+    expectedCode: "Error(Contract, #9) · ACCOUNT_MISMATCH",
+  },
+  {
+    id: "wrong_network",
+    title: "Wrong Network (Cross-Network Replay)",
+    description:
+      "Alters the journal's network_id hash so it does not match Stellar Testnet.",
+    expectedCode: "Error(Contract, #11) · NETWORK_MISMATCH",
+  },
+  {
+    id: "wrong_registry",
+    title: "Wrong Registry (Cross-Contract Replay)",
+    description:
+      "Alters the journal's registry_id hash so it does not match StarkRecoveryContract.",
+    expectedCode: "Error(Contract, #12) · REGISTRY_MISMATCH",
+  },
+  {
+    id: "tampered_proof",
+    title: "Tampered S-two STARK Proof (1 Byte Flipped)",
+    description:
+      "Passes journal pre-checks and CAP-87 ML-DSA verification, then fails inside StarkVerifierContract.",
+    expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
+  },
+  {
+    id: "unclamped_scalar",
+    title: "Unclamped Ed25519 Scalar",
+    description:
+      "Sets a low bit on scalar[0], failing the RFC 8032 clamping check inside StarkVerifierContract.",
+    expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
+  },
+  {
+    id: "corrupt_ml_dsa_sig",
+    title: "Corrupt ML-DSA-44 Signature (CAP-87)",
+    description:
+      "Flips a byte in the ML-DSA-44 challenge signature, triggering the native CAP-87 host crypto trap.",
+    expectedCode: "HostError(Crypto) · ML_DSA_SIGNATURE_INVALID",
+  },
+];
+
 function DormouseLogo({ size = 38 }: { size?: number }) {
   return (
     <svg
@@ -168,6 +245,12 @@ export default function App() {
 
   const [attackResults, setAttackResults] = useState<
     Partial<Record<AttackId, { loading: boolean; outcome?: SimulationOutcome }>>
+  >({});
+
+  const [starkSimLoading, setStarkSimLoading] = useState<boolean>(false);
+  const [starkSimResult, setStarkSimResult] = useState<SimulationOutcome | null>(null);
+  const [starkAttackResults, setStarkAttackResults] = useState<
+    Partial<Record<StarkAttackId, { loading: boolean; outcome?: SimulationOutcome }>>
   >({});
 
   const [pqTargetMode, setPqTargetMode] = useState<"recorded" | "loaded">("recorded");
@@ -317,6 +400,26 @@ export default function App() {
   async function handleRunAllAttacks() {
     for (const spec of ATTACK_SPECS) {
       await handleRunAttack(spec.id);
+    }
+  }
+
+  async function handleStarkSimulate() {
+    setStarkSimLoading(true);
+    setStarkSimResult(null);
+    const out = await simulateStarkRegisterRecovery(STARK_DEMO_BUNDLE);
+    setStarkSimResult(out);
+    setStarkSimLoading(false);
+  }
+
+  async function handleRunStarkAttack(id: StarkAttackId) {
+    setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
+    const outcome = await simulateStarkAttackScenario(STARK_DEMO_BUNDLE, id);
+    setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: false, outcome } }));
+  }
+
+  async function handleRunAllStarkAttacks() {
+    for (const spec of STARK_ATTACK_SPECS) {
+      await handleRunStarkAttack(spec.id);
     }
   }
 
@@ -1371,6 +1474,269 @@ export default function App() {
                 <p className="small muted">{tx.note}</p>
               </div>
             ))}
+          </div>
+        </section>
+
+        {/* SECTION 4B: STAGE 3 S-TWO STARK PATH (NO GROTH16, SIMULATION) */}
+        <section id="stark-path">
+          <div className="section-head mono">
+            04b · Stage 3 Prototype: S-two Circle STARK Path (No Groth16 · Simulation)
+          </div>
+          <div className="callout callout-warn small mb-14">
+            <strong>[SCALAR DISCLOSURE WARNING]</strong> This STARK recovery path reveals the
+            Ed25519 private scalar (the Ed25519 private key) on-chain. It is intended for after
+            Ed25519 is retired on Stellar, and in this prototype for disposable Testnet accounts.
+            Trace blinding uses random padding rows and <span className="mono">rho</span> columns
+            with rank and seed-swap checks, without a formal zero-knowledge proof or independent
+            review. Recovery Pin reads Registry v2 and does not cover STARK bindings.
+          </div>
+
+          <div className="grid-2 mb-16">
+            {/* Left: STARK Demo Bundle Read-Only Simulation */}
+            <div className="card">
+              <div className="card-header">
+                <div>
+                  <h2>Simulate S-two STARK Recovery</h2>
+                  <div className="small muted mono">
+                    demo/stark-demo-bundle.json · {STARK_DEMO_BUNDLE.proof_system}
+                  </div>
+                </div>
+                <span className="badge b-sim mono">SIMULATION · NO SUBMIT</span>
+              </div>
+
+              <p className="small muted mb-12">
+                Reuses the same 196-byte canonical journal and CAP-87 ML-DSA-44 challenge as
+                Registry v2, replacing BN254 Groth16 with a Soroban WASM S-two circle FRI verifier
+                (Keccak-256 Merkle commitments and Fiat-Shamir channel). Web submission is disabled
+                so nonce 0 stays unspent.
+              </p>
+
+              <div className="kv-list mono mb-14">
+                <div className="kv-row">
+                  <span>stark_recovery</span>
+                  <a
+                    className="kv-val"
+                    href={`${EXPLORER_CONTRACT_BASE}${STARK_RECOVERY_CONTRACT}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {shortMiddle(STARK_RECOVERY_CONTRACT, 6, 6)} ↗
+                  </a>
+                </div>
+                <div className="kv-row">
+                  <span>stark_verifier</span>
+                  <a
+                    className="kv-val"
+                    href={`${EXPLORER_CONTRACT_BASE}${STARK_VERIFIER_CONTRACT}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {shortMiddle(STARK_VERIFIER_CONTRACT, 6, 6)} ↗
+                  </a>
+                </div>
+                <div className="kv-row">
+                  <span>demo_account</span>
+                  <span className="kv-val">
+                    {shortMiddle(STARK_DEMO_BUNDLE.stellar_g_address, 10, 8)} (nonce{" "}
+                    {STARK_DEMO_BUNDLE.nonce})
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span>proof_size</span>
+                  <span className="kv-val">
+                    {(
+                      STARK_DEMO_BUNDLE.benchmarks?.proof_bytes ??
+                      STARK_DEMO_BUNDLE.proof_hex.length / 2
+                    ).toLocaleString()}{" "}
+                    bytes
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span>preprocessed_root</span>
+                  <span className="kv-val">{shortMiddle(STARK_PREPROCESSED_ROOT, 8, 8)}</span>
+                </div>
+              </div>
+
+              <div className="btn-row mb-14">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleStarkSimulate}
+                  disabled={starkSimLoading}
+                >
+                  {starkSimLoading
+                    ? "Simulating STARK via Testnet RPC..."
+                    : "Simulate STARK on Testnet"}
+                </button>
+              </div>
+
+              {starkSimResult && (
+                <div className={`callout ${starkSimResult.ok ? "callout-sim" : "callout-err"}`}>
+                  <div className="callout-head mono">
+                    <span>
+                      {starkSimResult.ok
+                        ? "SIMULATION PASSED (NON-MUTATING — NONCE UNCHANGED)"
+                        : `SIMULATION REJECTED · ${starkSimResult.error?.code}`}
+                    </span>
+                    {starkSimResult.latestLedger && (
+                      <span>LEDGER {starkSimResult.latestLedger}</span>
+                    )}
+                  </div>
+                  {starkSimResult.ok ? (
+                    <div className="kv-list mono">
+                      <div className="kv-row">
+                        <span>CPU Instructions</span>
+                        <span className="kv-val">
+                          {starkSimResult.cpuInstructions?.toLocaleString()} (
+                          {starkSimResult.cpuPctOfLimit?.toFixed(1)}% of 400M)
+                        </span>
+                      </div>
+                      <div className="kv-row">
+                        <span>Estimated Total Fee</span>
+                        <span className="kv-val">
+                          {starkSimResult.estimatedTotalFeeStroops?.toLocaleString()} stroops (
+                          {starkSimResult.estimatedTotalXlm})
+                        </span>
+                      </div>
+                      {starkSimResult.txXdrBytes !== undefined && (
+                        <div className="kv-row">
+                          <span>Transaction Size</span>
+                          <span className="kv-val">
+                            {starkSimResult.txXdrBytes.toLocaleString()} B (
+                            {((starkSimResult.txXdrBytes / TESTNET_TX_SIZE_LIMIT) * 100).toFixed(1)}
+                            % of 132,096 B)
+                          </span>
+                        </div>
+                      )}
+                      <div className="kv-row">
+                        <span>Persistent Write</span>
+                        <span className="kv-val">{starkSimResult.writeBytes} bytes</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="small">
+                      <strong>{starkSimResult.error?.title}:</strong>{" "}
+                      {starkSimResult.error?.message}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Right: Recorded on Testnet Card */}
+            <div className="card">
+              <div className="card-header">
+                <div>
+                  <h2>Recorded on Testnet</h2>
+                  <div className="small muted mono">{STARK_RECORDED_TX.label}</div>
+                </div>
+                <span className="badge b-ok mono">{STARK_RECORDED_TX.badge}</span>
+              </div>
+              <div className="kv-list mono mb-12">
+                <div className="kv-row">
+                  <span>disposable_account</span>
+                  <span className="kv-val">{shortMiddle(STARK_RECORDED_TX.account, 10, 8)}</span>
+                </div>
+                <div className="kv-row">
+                  <span>tx_hash</span>
+                  <a
+                    className="kv-val"
+                    href={`${EXPLORER_TX_BASE}${STARK_RECORDED_TX.txHash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {shortMiddle(STARK_RECORDED_TX.txHash, 10, 8)} ↗
+                  </a>
+                </div>
+                <div className="kv-row">
+                  <span>ledger</span>
+                  <span className="kv-val">#{STARK_RECORDED_TX.ledger.toLocaleString()}</span>
+                </div>
+                <div className="kv-row">
+                  <span>cpu_instructions</span>
+                  <span className="kv-val">{STARK_RECORDED_TX.cpuInsns}</span>
+                </div>
+                <div className="kv-row">
+                  <span>tx_size</span>
+                  <span className="kv-val">{STARK_RECORDED_TX.txSizeBytes}</span>
+                </div>
+                <div className="kv-row">
+                  <span>fee_charged</span>
+                  <span className="kv-val">{STARK_RECORDED_TX.feeCharged}</span>
+                </div>
+                <div className="kv-row">
+                  <span>proof_size</span>
+                  <span className="kv-val">{STARK_RECORDED_TX.proofSizeBytes}</span>
+                </div>
+                <div className="kv-row">
+                  <span>local_proving</span>
+                  <span className="kv-val">{STARK_RECORDED_TX.provingTime}</span>
+                </div>
+              </div>
+              <p className="small muted">{STARK_RECORDED_TX.note}</p>
+            </div>
+          </div>
+
+          {/* STARK Live Attack Rejection Panel */}
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2>STARK Live Attack Checks (Simulation)</h2>
+                <p className="small muted">
+                  Mutates <span className="mono">demo/stark-demo-bundle.json</span> and runs live{" "}
+                  <span className="mono">simulateTransaction</span> against{" "}
+                  <span className="mono">{shortMiddle(STARK_RECOVERY_CONTRACT, 6, 6)}</span> without
+                  submitting any transaction.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm mono"
+                onClick={handleRunAllStarkAttacks}
+              >
+                Run All {STARK_ATTACK_SPECS.length} STARK Attack Checks
+              </button>
+            </div>
+
+            <div className="attack-grid">
+              {STARK_ATTACK_SPECS.map((spec) => {
+                const state = starkAttackResults[spec.id];
+                const err = state?.outcome?.error;
+                return (
+                  <div key={spec.id} className={`attack-card ${err ? "rejected" : ""}`}>
+                    <div className="attack-head">
+                      <strong className="attack-title">{spec.title}</strong>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm mono"
+                        disabled={state?.loading}
+                        onClick={() => handleRunStarkAttack(spec.id)}
+                      >
+                        {state?.loading ? "Testing..." : "Simulate"}
+                      </button>
+                    </div>
+                    <p className="attack-desc">{spec.description}</p>
+                    <div className="mono attack-expected">Expected: {spec.expectedCode}</div>
+                    {state?.outcome && (
+                      <div className={err ? "callout callout-err" : "callout callout-warn"}>
+                        {err ? (
+                          <>
+                            <div className="mono fw-700 mb-4">
+                              BLOCKED · {err.code}
+                              {err.contractCode !== undefined ? ` (#${err.contractCode})` : ""} ·{" "}
+                              {err.layer}
+                            </div>
+                            <div className="small">{err.message}</div>
+                          </>
+                        ) : (
+                          <div className="small">Unexpected simulation pass!</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </section>
 
