@@ -147,12 +147,29 @@ fi
 # 7. Optional STARK contract & prover tests
 if [ "$WITH_STARK" -eq 1 ]; then
   run_group "STARK contracts & stwo (cargo test)" cargo test --manifest-path stark/Cargo.toml
-  if command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
-    run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
-  else
-    echo ""
-    echo "[NOTE] Skipping stark/prover nightly tests: rustup toolchain 'nightly-2026-01-15' not installed in this shell."
-  fi
+  UNAME_S="$(uname -s 2>/dev/null || echo "")"
+  case "$UNAME_S" in
+    MINGW*|MSYS*|CYGWIN*)
+      if command -v dlltool >/dev/null 2>&1 && command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
+        run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
+      elif command -v wsl >/dev/null 2>&1; then
+        PROVER_WIN_DIR="$(cygpath -w "$SCRIPT_DIR/stark/prover")"
+        PROVER_WSL_DIR="$(wsl -e wslpath -u "$PROVER_WIN_DIR" | tr -d '\r')"
+        run_group "STARK prover & B.1-B.5 (WSL2 nightly)" wsl -e bash -lc "cd '$PROVER_WSL_DIR' && cargo test --release"
+      else
+        echo ""
+        echo "[NOTE] Skipping stark/prover nightly tests: Windows GNU dlltool not found and WSL2 unavailable."
+      fi
+      ;;
+    *)
+      if command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
+        run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
+      else
+        echo ""
+        echo "[NOTE] Skipping stark/prover nightly tests: rustup toolchain 'nightly-2026-01-15' not installed."
+      fi
+      ;;
+  esac
 fi
 
 TOTAL_END="$(now_ms)"
