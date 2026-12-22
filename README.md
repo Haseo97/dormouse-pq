@@ -3,7 +3,7 @@
 [![CI](https://github.com/Haseo97/dormouse-pq/actions/workflows/ci.yml/badge.svg)](https://github.com/Haseo97/dormouse-pq/actions/workflows/ci.yml)
 
 > **Wake dormant Stellar accounts, quantum-safe.**  
-> **Live Web Demo (Stellar Testnet):** https://dormouse-pq.vercel.app  
+> **Live Web Demo (Stellar Testnet, no Docker, no wallet):** https://dormouse-pq.vercel.app  
 > *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see [Security & Honesty Limitations](#security--honesty-limitations) below).
 
 **In plain words:** if you still have the secret key or recovery phrase of an old Stellar account, Dormouse lets you prove it without revealing it, and records a new quantum-resistant key for that account (Testnet prototype).
@@ -12,16 +12,15 @@
 
 ## For Judges: Verify in 60 Seconds
 
-- **Live Web Demo (no Docker, no wallet):** https://dormouse-pq.vercel.app
-- **Try it live in 3 steps** *(verified on Testnet 2026-12-20; official demo `GD5BDZ...` stays simulate-only at `nonce = 0`)*:
-  1. Click **Simulate on Testnet** → expect `SIMULATION PASSED (READ-ONLY — NONCE UNCHANGED)` and ~37.15M CPU instructions (`37,154,252`).
+- **Try it live in 3 steps** *(verified on Testnet 2026-12-20; the official demo is simulate-only)*:
+  1. Click **Simulate on Testnet** → expect `SIMULATION PASSED (READ-ONLY — NONCE UNCHANGED)` and `37,154,252` CPU instructions.
   2. In **Section 02**, click **Run All 7 Live Attack Checks** → expect 7 `BLOCKED` results: `ML_DSA_KEY_MISMATCH (#10)`, `NONCE_MISMATCH (#13)`, `ACCOUNT_MISMATCH (#9)`, `NETWORK_MISMATCH (#11)`, `REGISTRY_MISMATCH (#12)`, `ML_DSA_SIGNATURE_INVALID` (`cap87_host`), `INVALID_ZK_PROOF (#2)`.
   3. In **Section 03** (`GDAYWOPT...K3ZOIXAW`) → valid: `SIMULATION PASSED · CAP-87 ML-DSA-44 RETURNED TRUE`; tampered: `BLOCKED ON TESTNET · ML_DSA_SIGNATURE_INVALID (cap87_host)`.
-- **Judge bundles (real Testnet submit):** Pick `Judge #1`–`Judge #5` in Section 01; each shows `Available` until used once, then `Consumed` (official bundle stays simulate-only).
-- **Check any address:** Use the `ⓘ` button (or **Check any G-address →**) for read-only Mainnet dormancy cohorts (public Horizon) or Testnet Registry v2 binding status.
-- **All offline tests in one command:** `./check.sh` (groups 1–5; see [Running Tests](#running-tests)).
-- **Verify on-chain claims (key-less, read-only):** `cd scripts && npm ci && npm run verify`
-- **Recorded `register_recovery` TX (Registry v2 `CCN7...2O4V`):** [`2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`, `37,154,252` CPU insns, `nonce 0 -> 1`).
+- **Judge bundles (real Testnet submit):** Pick `Judge #1`–`Judge #5` in Section 01. Each works once, then shows `Consumed`.
+- **Check any address:** The `ⓘ` button looks up Mainnet dormancy (read-only) or Testnet Registry v2 status.
+- **Mainnet is blocked by design (unaudited):** the CLI refuses the Mainnet passphrase and any seed or phrase whose account exists on Mainnet ([tests](./scripts/prove-recovery.test.mjs)). Registry v2 rejects proofs for another network with `#11` ([tests](./contracts/recovery-registry/src/test.rs)). The web demo rejects bundles marked for Mainnet ([tests](./web/tests/validateBundle.test.mjs)) and submits to Testnet only.
+- **Run the checks:** `./check.sh` (offline, see [Running Tests](#running-tests)) and `cd scripts && npm ci && npm run verify` (on-chain claims, read-only, no key).
+- **Recorded recovery TX:** [`2b7fc90c...`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`, `nonce 0 -> 1`).
 
 ---
 
@@ -68,9 +67,15 @@ Measured directly from SDF's public BigQuery **Hubble** dataset (`` `crypto-stel
 - **XLM balances only:** `accounts_current.balance` covers native **XLM** only; issued assets (USDC, EURC, RWAs, etc.) live in `trust_lines` and are not included.
 
 ### Live Address Dormancy Checker
+
+<details>
+<summary>Details: Horizon classification rules, Protocol 19 ledger cutoff, and CSP note</summary>
+
 - The web demo's read-only **Dormancy & Recovery Checker** (FAB ⓘ or `"Check any G-address →"`) applies the same cohort thresholds (`active_within_1y`, `no_outgoing_gt_1y`, `no_outgoing_gt_3y`, `no_outgoing_since_p19`, `never_sent_created_after_p19`, `master_weight = 0` excluded, `> 100 XLM` flag) to any public Mainnet `G...` address via public Horizon (`GET https://horizon.stellar.org/accounts/{G}`), with a separate **Testnet — Registry v2** tab for `get_binding_by_g` / `get_nonce`.
 - **Classification rules:** Uses `sequence_time` (never `last_modified_time`, which changes on incoming payments). When `sequence_time` is absent or `"0"`, the approximate creation ledger is decoded via `BigInt(sequence) >> 32n` (caveat: `bump_sequence` can shift `sequence`) and compared against the first Protocol 19 Mainnet ledger **`41232715`** (closed `2022-06-08 15:00:07 UTC`; source: stellar.expert [`41232714`](https://stellar.expert/explorer/public/ledger/41232714) [Protocol 18] and [`41232715`](https://stellar.expert/explorer/public/ledger/41232715) [Protocol 19]) rather than `/operations?order=asc`, because public Horizon does not keep full operation history.
 - **Same upper-bound caveats & CSP note:** Results remain an upper-bound transaction-source signal (an account can still act as an operation source or signer elsewhere; dormant ≠ lost; native XLM only). The web CSP `connect-src` includes `https://horizon.stellar.org` solely for this read-only lookup; secret keys (`S...`) and recovery phrases are blocked locally before any request is sent.
+
+</details>
 
 ---
 
@@ -153,10 +158,15 @@ ed25519_pubkey == Ed25519_basepoint * clamp(SHA-512(seed)[0..32])
 
 ### Nonce vs. Expiring Challenge Design Decision
 
+<details>
+<summary>Details: Why Dormouse uses a monotonic nonce instead of an expiring challenge</summary>
+
 This contract uses a **monotonic per-account `nonce` (`0 -> 1 -> ...`)** without an expiration ledger (`valid_until_ledger`):
 - **Why replay & front-running remain closed:** Every successful registration increments `nonce` on-chain, permanently invalidating the consumed bundle; front-running is blocked because `ml_dsa_pubkey_hash` is cryptographically bound inside the ZK journal and signed by the ML-DSA-44 key.
 - **Why no expiration fits dormant recovery:** Local CPU proving takes ~5.5–7 minutes (and users may prove offline on an air-gapped machine before moving the public bundle online). Short expiration windows risk expiring proofs mid-workflow.
 - **Explicit trade-off:** An unsubmitted bundle remains valid until `nonce` advances. If a public bundle leaks before submission, a third party still **cannot** redirect recovery to their own ML-DSA key — at worst they can submit the victim's own bundle early to bind the victim's own ML-DSA key.
+
+</details>
 
 ---
 
