@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
-import { xdr } from "@stellar/stellar-sdk";
+import { StrKey, xdr } from "@stellar/stellar-sdk";
 import { mapSorobanRecoveryError } from "../client/src/errors.ts";
+
+const OFFICIAL_DEMO_ACCOUNT = "GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB";
 
 const args = process.argv.slice(2);
 const simulateOnly = args.includes("--simulate-only");
@@ -30,6 +32,23 @@ if (!bundlePath || !sourceAlias) {
 
 const bundle = JSON.parse(fs.readFileSync(bundlePath, "utf8"));
 const registry = bundle.registry_address;
+
+// Guard before any Stellar CLI invocation: keep the official demo bundle unspent (nonce = 0) on Testnet.
+const derivedFromPubkey =
+  typeof bundle.ed25519_pubkey_hex === "string" && /^[0-9a-f]{64}$/i.test(bundle.ed25519_pubkey_hex)
+    ? StrKey.encodeEd25519PublicKey(Buffer.from(bundle.ed25519_pubkey_hex, "hex"))
+    : null;
+
+if (
+  !simulateOnly &&
+  (bundle.stellar_g_address === OFFICIAL_DEMO_ACCOUNT ||
+    derivedFromPubkey === OFFICIAL_DEMO_ACCOUNT)
+) {
+  console.error(
+    `REFUSED: Official demo bundle (${OFFICIAL_DEMO_ACCOUNT}) must remain unspent (nonce = 0) on Testnet. Re-run with --simulate-only, or generate your own bundle with 'node scripts/prove-recovery.mjs --random-demo --out my-bundle.json'.`
+  );
+  process.exit(1);
+}
 
 function invoke(args, { expectSuccess = true } = {}) {
   const res = spawnSync("stellar", ["contract", "invoke", ...args], {

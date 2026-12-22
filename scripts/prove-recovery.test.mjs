@@ -1,16 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { deriveSep5Keypair } from "./sep5.mjs";
 import {
   assertNotMainnetAccount,
   assertPqKeyOutDoesNotExist,
+  assertRegistryMatchesBeforeProving,
   assertSafeNetworkPassphrase,
+  DEFAULT_TESTNET_REGISTRY,
   MAINNET_PASSPHRASE,
   parseArgs,
+  parseProverImageIdOutput,
   resolveKeypairFromOpts,
   resolvePqKeyOutPath,
   TESTNET_PASSPHRASE,
@@ -165,4 +170,116 @@ test("--seed - and --mnemonic - read secrets from stdin without CLI history warn
   assert.equal(resDirect.keypair.publicKey(), vecPub);
   assert.equal(cliWarnings.length, 1);
   assert.match(cliWarnings[0], /WARNING:.*shell history/i);
+});
+
+test("assertRegistryMatchesBeforeProving validates IMAGE_ID, network_id, nonce, and offline behavior", async () => {
+  const pinnedImageId = "2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8";
+  const testnetNetworkId = crypto
+    .createHash("sha256")
+    .update(TESTNET_PASSPHRASE, "utf8")
+    .digest("hex");
+  const baseParams = {
+    proverImageIdHex: pinnedImageId,
+    networkPassphrase: TESTNET_PASSPHRASE,
+    targetNonce: "0",
+    registryAddress: DEFAULT_TESTNET_REGISTRY,
+    gAddress: "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6",
+  };
+
+  // Helper parser for PRINT_IMAGE_ID_ONLY stdout
+  assert.equal(parseProverImageIdOutput(`IMAGE_ID_HEX=${pinnedImageId}\n`), pinnedImageId);
+  assert.throws(() => parseProverImageIdOutput("no id here"), /REFUSED.*IMAGE_ID_HEX/i);
+
+  // 1. All match (onChainNonce is BigInt 0n, targetNonce is string "0")
+  const ok = await assertRegistryMatchesBeforeProving(baseParams, {
+    fetchState: async () => ({
+      imageIdHex: pinnedImageId,
+      networkIdHex: testnetNetworkId,
+      onChainNonce: 0n,
+    }),
+  });
+  assert.deepEqual(ok, {
+    checked: true,
+    imageIdHex: pinnedImageId,
+    networkIdHex: testnetNetworkId,
+    onChainNonce: 0n,
+  });
+
+  // 2. IMAGE_ID mismatch
+  await assert.rejects(
+    () =>
+      assertRegistryMatchesBeforeProving(
+        {
+          ...baseParams,
+          proverImageIdHex: "f98ade525504d101a417ee50869b9e9b979ddacff2f1803df2e9e0db44463873",
+        },
+        {
+          fetchState: async () => ({
+            imageIdHex: pinnedImageId,
+            networkIdHex: testnetNetworkId,
+            onChainNonce: 0n,
+          }),
+        }
+      ),
+    /REFUSED:.*IMAGE_ID.*does not match/i
+  );
+
+  // 3. network_id mismatch
+  await assert.rejects(
+    () =>
+      assertRegistryMatchesBeforeProving(baseParams, {
+        fetchState: async () => ({
+          imageIdHex: pinnedImageId,
+          networkIdHex: "00".repeat(32),
+          onChainNonce: 0n,
+        }),
+      }),
+    /REFUSED:.*Network passphrase SHA-256.*does not match/i
+  );
+
+  // 4. nonce mismatch (names on-chain nonce and suggests --nonce <n>)
+  await assert.rejects(
+    () =>
+      assertRegistryMatchesBeforeProving(baseParams, {
+        fetchState: async () => ({
+          imageIdHex: pinnedImageId,
+          networkIdHex: testnetNetworkId,
+          onChainNonce: 3n,
+        }),
+      }),
+    /REFUSED:.*On-chain nonce.*is 3.*--nonce 3/i
+  );
+
+  // 5. RPC unreachable without --allow-offline-check -> refused
+  const rpcDown = async () => {
+    throw new Error("ECONNREFUSED");
+  };
+  await assert.rejects(
+    () => assertRegistryMatchesBeforeProving(baseParams, { fetchState: rpcDown }),
+    /REFUSED:.*Could not query Testnet registry/i
+  );
+
+  // 6. RPC unreachable with --allow-offline-check -> warns and proceeds
+  const offlineWarnings = [];
+  const offlineRes = await assertRegistryMatchesBeforeProving(baseParams, {
+    fetchState: rpcDown,
+    allowOffline: true,
+    warn: (m) => offlineWarnings.push(m),
+  });
+  assert.deepEqual(offlineRes, { checked: false });
+  assert.equal(offlineWarnings.length, 1);
+  assert.match(offlineWarnings[0], /WARNING:.*--allow-offline-check/i);
+});
+
+test("pinned zkvm/artifacts/pq-recovery-guest.bin has expected size and SHA-256", () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const binPath = path.resolve(__dirname, "..", "zkvm", "artifacts", "pq-recovery-guest.bin");
+  const buf = fs.readFileSync(binPath);
+  assert.equal(buf.length, 431476, "pq-recovery-guest.bin size must remain 431476 bytes");
+  const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+  assert.equal(
+    sha256,
+    "8592b2b07c0a2702581d79f4f6bdf585cb982c2752d0d1dcea4bb6567904749f",
+    "pq-recovery-guest.bin SHA-256 must match pinned guest artifact"
+  );
 });

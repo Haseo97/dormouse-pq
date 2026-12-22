@@ -999,7 +999,7 @@ export default function App() {
                         <span>CPU Instructions</span>
                         <span className="kv-val">
                           {simResult.cpuInstructions?.toLocaleString()} (
-                          {simResult.cpuPctOfLimit?.toFixed(1)}% of 100M)
+                          {simResult.cpuPctOfLimit?.toFixed(1)}% of 400M)
                         </span>
                       </div>
                       <div className="kv-row">

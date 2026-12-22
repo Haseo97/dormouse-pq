@@ -6,9 +6,8 @@ use pq_recovery_core::{
     hash_ml_dsa_pubkey, stellar_network_id, stellar_registry_id, RecoveryGuestInput,
     ML_DSA_44_CONTEXT,
 };
-use pq_recovery_methods::{PQ_RECOVERY_GUEST_ELF, PQ_RECOVERY_GUEST_ID};
 use rand::RngCore;
-use risc0_zkvm::{default_prover, ExecutorEnv, ProverOpts};
+use risc0_zkvm::{compute_image_id, default_prover, Digest as Risc0Digest, ExecutorEnv, ProverOpts};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::OpenOptions;
@@ -20,6 +19,23 @@ const KEY_FILE_FORMAT: &str = "dormouse-ml-dsa-44-key-v1";
 const DEFAULT_ACTION_CONTEXT: &str = "stellar-pq-action-v1";
 const KEY_FILE_WARNING: &str =
     "SECRET ML-DSA-44 RECOVERY KEY — NEVER SHARE OR COMMIT THIS FILE. Without this file the recovered account cannot sign.";
+const PINNED_GUEST_BIN: &[u8] = include_bytes!("../../artifacts/pq-recovery-guest.bin");
+const EXPECTED_IMAGE_ID_HEX: &str =
+    "2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8";
+
+fn pinned_guest_image_id() -> Result<Risc0Digest> {
+    let computed = compute_image_id(PINNED_GUEST_BIN)
+        .context("Failed to compute RISC Zero IMAGE_ID from pinned zkvm/artifacts/pq-recovery-guest.bin")?;
+    let computed_hex = hex::encode(computed.as_bytes());
+    if computed_hex != EXPECTED_IMAGE_ID_HEX {
+        bail!(
+            "Pinned guest binary zkvm/artifacts/pq-recovery-guest.bin IMAGE_ID mismatch: computed {} != expected {}. Refusing to proceed.",
+            computed_hex,
+            EXPECTED_IMAGE_ID_HEX
+        );
+    }
+    Ok(computed)
+}
 
 fn encode_groth16_seal(receipt: &risc0_zkvm::Receipt) -> Result<Vec<u8>> {
     let groth16 = receipt.inner.groth16()?;
@@ -253,8 +269,8 @@ fn run_sign_action_mode() -> Result<()> {
 fn main() -> Result<()> {
     // Print IMAGE_ID mode (zero proving) for deterministic contract deployment
     if std::env::var("PRINT_IMAGE_ID_ONLY").as_deref() == Ok("1") {
-        let image_id_bytes: [u8; 32] = bytemuck::cast(PQ_RECOVERY_GUEST_ID);
-        println!("IMAGE_ID_HEX={}", hex::encode(image_id_bytes));
+        let image_id = pinned_guest_image_id()?;
+        println!("IMAGE_ID_HEX={}", hex::encode(image_id.as_bytes()));
         return Ok(());
     }
 
@@ -262,6 +278,9 @@ fn main() -> Result<()> {
     if std::env::var("SIGN_ACTION_MODE").as_deref() == Ok("1") {
         return run_sign_action_mode();
     }
+
+    // Verify pinned guest binary IMAGE_ID BEFORE creating any ML-DSA-44 key file.
+    let pinned_image_id = pinned_guest_image_id()?;
 
     // Require PQ_KEY_OUT_PATH BEFORE proving so the new ML-DSA-44 key can never be discarded.
     let pq_key_out_path = std::env::var("PQ_KEY_OUT_PATH")
@@ -359,12 +378,12 @@ fn main() -> Result<()> {
     let t0 = Instant::now();
     let stark_info = prover.prove_with_opts(
         env_stark,
-        PQ_RECOVERY_GUEST_ELF,
+        PINNED_GUEST_BIN,
         &ProverOpts::succinct(),
     )?;
     let stark_elapsed = t0.elapsed();
     let stark_receipt = stark_info.receipt;
-    stark_receipt.verify(PQ_RECOVERY_GUEST_ID)?;
+    stark_receipt.verify(pinned_image_id)?;
     assert_eq!(stark_receipt.journal.bytes, expected_bytes);
 
     let guest_g = std::str::from_utf8(&stark_receipt.journal.bytes[36..92])?;
@@ -396,12 +415,12 @@ fn main() -> Result<()> {
     let g16_wrap_elapsed = t1.elapsed();
     let total_elapsed = t0.elapsed();
 
-    g16_receipt.verify(PQ_RECOVERY_GUEST_ID)?;
+    g16_receipt.verify(pinned_image_id)?;
     assert_eq!(g16_receipt.journal.bytes, expected_bytes);
 
     let seal = encode_groth16_seal(&g16_receipt)?;
     let journal_digest: [u8; 32] = Sha256::digest(&g16_receipt.journal.bytes).into();
-    let image_id_bytes: [u8; 32] = bytemuck::cast(PQ_RECOVERY_GUEST_ID);
+    let image_id_hex = hex::encode(pinned_image_id.as_bytes());
 
     println!(
         "[GROTH16] wrap_time_secs={:.2} total_time_secs={:.2} seal_bytes={} journal_bytes={}",
@@ -422,7 +441,7 @@ fn main() -> Result<()> {
         post_action_ctx_hex: hex::encode(post_action_ctx),
         post_action_sig_hex: hex::encode(post_action_sig),
         seal_hex: hex::encode(&seal),
-        image_id_hex: hex::encode(image_id_bytes),
+        image_id_hex,
         journal_hex: hex::encode(&g16_receipt.journal.bytes),
         journal_digest_hex: hex::encode(journal_digest),
         registry_address,
@@ -450,6 +469,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pq_recovery_methods::PQ_RECOVERY_GUEST_ELF;
     use risc0_zkvm::default_executor;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -614,6 +634,13 @@ mod tests {
     }
 
     #[test]
+    fn test_pinned_guest_bin_image_id_matches_constant() {
+        let computed = pinned_guest_image_id()
+            .expect("pinned zkvm/artifacts/pq-recovery-guest.bin IMAGE_ID must match constant");
+        assert_eq!(hex::encode(computed.as_bytes()), EXPECTED_IMAGE_ID_HEX);
+    }
+
+    #[test]
     fn test_guest_elf_journal_matches_compute_recovery_journal() {
         // Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
         // Source: https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md
@@ -633,26 +660,37 @@ mod tests {
         };
 
         let expected = compute_recovery_journal(&input);
-        let env = ExecutorEnv::builder()
-            .write(&input)
-            .expect("serialize guest input")
-            .build()
-            .expect("build executor env");
 
-        let session = default_executor()
-            .execute(env, PQ_RECOVERY_GUEST_ELF)
-            .expect("execute RISC Zero guest ELF");
+        for (label, guest_bin) in [
+            ("pinned zkvm/artifacts/pq-recovery-guest.bin", PINNED_GUEST_BIN),
+            ("freshly compiled PQ_RECOVERY_GUEST_ELF", PQ_RECOVERY_GUEST_ELF),
+        ] {
+            let env = ExecutorEnv::builder()
+                .write(&input)
+                .expect("serialize guest input")
+                .build()
+                .expect("build executor env");
 
-        assert_eq!(session.journal.bytes.len(), pq_recovery_core::JOURNAL_LEN);
-        assert_eq!(
-            session.journal.bytes,
-            expected.to_bytes(),
-            "guest-committed journal must match pq_recovery_core::compute_recovery_journal byte-for-byte"
-        );
-        assert_eq!(
-            std::str::from_utf8(&session.journal.bytes[36..92]).unwrap(),
-            "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6"
-        );
+            let session = default_executor()
+                .execute(env, guest_bin)
+                .unwrap_or_else(|e| panic!("execute RISC Zero guest ({label}) failed: {e}"));
+
+            assert_eq!(
+                session.journal.bytes.len(),
+                pq_recovery_core::JOURNAL_LEN,
+                "{label}: unexpected journal length"
+            );
+            assert_eq!(
+                session.journal.bytes,
+                expected.to_bytes(),
+                "{label}: guest-committed journal must match pq_recovery_core::compute_recovery_journal byte-for-byte"
+            );
+            assert_eq!(
+                std::str::from_utf8(&session.journal.bytes[36..92]).unwrap(),
+                "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6",
+                "{label}: unexpected Stellar G-address"
+            );
+        }
     }
 
     #[test]
@@ -673,28 +711,48 @@ mod tests {
             nonce: 0,
         };
 
-        let run_guest = |inp: &RecoveryGuestInput| -> Vec<u8> {
-            let env = ExecutorEnv::builder().write(inp).unwrap().build().unwrap();
-            default_executor()
-                .execute(env, PQ_RECOVERY_GUEST_ELF)
-                .unwrap()
-                .journal
-                .bytes
-        };
+        for (label, guest_bin) in [
+            ("pinned zkvm/artifacts/pq-recovery-guest.bin", PINNED_GUEST_BIN),
+            ("freshly compiled PQ_RECOVERY_GUEST_ELF", PQ_RECOVERY_GUEST_ELF),
+        ] {
+            let run_guest = |inp: &RecoveryGuestInput| -> Vec<u8> {
+                let env = ExecutorEnv::builder().write(inp).unwrap().build().unwrap();
+                default_executor()
+                    .execute(env, guest_bin)
+                    .unwrap_or_else(|e| panic!("execute RISC Zero guest ({label}) failed: {e}"))
+                    .journal
+                    .bytes
+            };
 
-        let base_journal = run_guest(&base);
-        assert_eq!(base_journal, compute_recovery_journal(&base).to_bytes());
+            let base_journal = run_guest(&base);
+            assert_eq!(
+                base_journal,
+                compute_recovery_journal(&base).to_bytes(),
+                "{label}: base journal mismatch"
+            );
 
-        let mut next_nonce = base.clone();
-        next_nonce.nonce = 1;
-        let next_journal = run_guest(&next_nonce);
-        assert_eq!(next_journal, compute_recovery_journal(&next_nonce).to_bytes());
-        assert_ne!(base_journal, next_journal);
+            let mut next_nonce = base.clone();
+            next_nonce.nonce = 1;
+            let next_journal = run_guest(&next_nonce);
+            assert_eq!(
+                next_journal,
+                compute_recovery_journal(&next_nonce).to_bytes(),
+                "{label}: nonce=1 journal mismatch"
+            );
+            assert_ne!(base_journal, next_journal, "{label}: nonce must change journal");
 
-        let mut swapped_pq = base.clone();
-        swapped_pq.ml_dsa_pubkey_hash[0] ^= 0xFF;
-        let swapped_journal = run_guest(&swapped_pq);
-        assert_eq!(swapped_journal, compute_recovery_journal(&swapped_pq).to_bytes());
-        assert_ne!(base_journal, swapped_journal);
+            let mut swapped_pq = base.clone();
+            swapped_pq.ml_dsa_pubkey_hash[0] ^= 0xFF;
+            let swapped_journal = run_guest(&swapped_pq);
+            assert_eq!(
+                swapped_journal,
+                compute_recovery_journal(&swapped_pq).to_bytes(),
+                "{label}: swapped ML-DSA hash journal mismatch"
+            );
+            assert_ne!(
+                base_journal, swapped_journal,
+                "{label}: ML-DSA pubkey hash must change journal"
+            );
+        }
     }
 }

@@ -92,6 +92,8 @@ export type AttackId =
   | "corrupt_ml_dsa_sig"
   | "tampered_seal";
 
+export const TESTNET_TX_CPU_LIMIT = 400_000_000;
+
 const server = new rpc.Server(TESTNET_RPC_URL);
 // Standard dummy public key used strictly for read-only Soroban RPC simulateTransaction calls
 const SIM_SOURCE_KEY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
@@ -311,7 +313,7 @@ function parseSimSuccess(sim: rpc.Api.SimulateTransactionSuccessResponse): Simul
   return {
     ok: true,
     cpuInstructions,
-    cpuPctOfLimit: (cpuInstructions / 100_000_000) * 100,
+    cpuPctOfLimit: (cpuInstructions / TESTNET_TX_CPU_LIMIT) * 100,
     writeBytes,
     minResourceFeeStroops,
     estimatedTotalFeeStroops,

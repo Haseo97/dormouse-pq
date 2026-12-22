@@ -13,9 +13,21 @@
  *   node scripts/prove-recovery.mjs --random-demo --out my-bundle.json
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Keypair } from "@stellar/stellar-sdk";
+import {
+  Account,
+  BASE_FEE,
+  Contract,
+  Keypair,
+  Networks,
+  StrKey,
+  TransactionBuilder,
+  rpc,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { deriveSep5Keypair } from "./sep5.mjs";
 import { runHostBinary, toHostPath } from "./host-runner.mjs";
 
@@ -24,6 +36,8 @@ export const DEFAULT_TESTNET_REGISTRY =
 export const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
 export const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
 export const MAINNET_HORIZON = "https://horizon.stellar.org";
+export const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
+const SIM_SOURCE_KEY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
 
 export function assertSafeNetworkPassphrase(passphrase) {
   if (passphrase === MAINNET_PASSPHRASE || /Public Global Stellar Network/i.test(passphrase)) {
@@ -178,6 +192,151 @@ export async function assertNotMainnetAccount(
   return { checked: true, existsOnMainnet: false };
 }
 
+export function parseProverImageIdOutput(stdout) {
+  const match = String(stdout || "").match(/IMAGE_ID_HEX=([0-9a-f]{64})/i);
+  if (!match) {
+    throw new Error(
+      `REFUSED: Could not read IMAGE_ID_HEX from prover binary output (${
+        String(stdout || "").trim() || "<empty>"
+      }).`
+    );
+  }
+  return match[1].toLowerCase();
+}
+
+export function readProverImageId({
+  proverBin = null,
+  wslDistro = "Ubuntu",
+  runHost = runHostBinary,
+} = {}) {
+  const proc = runHost({
+    envVars: { PRINT_IMAGE_ID_ONLY: "1" },
+    proverBin,
+    wslDistro,
+    captureStdout: true,
+  });
+  if (proc.status !== 0) {
+    throw new Error(
+      `REFUSED: Prover binary failed while querying IMAGE_ID (exit code ${proc.status}).`
+    );
+  }
+  return parseProverImageIdOutput(proc.stdout);
+}
+
+async function simulateRegistryView(server, registryAddress, method, args = []) {
+  const contract = new Contract(registryAddress);
+  const tx = new TransactionBuilder(new Account(SIM_SOURCE_KEY, "0"), {
+    fee: BASE_FEE,
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(contract.call(method, ...args))
+    .setTimeout(60)
+    .build();
+
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) {
+    throw new Error(`${method} simulation failed: ${sim.error}`);
+  }
+  return sim.result ? scValToNative(sim.result.retval) : null;
+}
+
+export async function fetchRegistryPrecheckState(
+  registryAddress,
+  gAddress,
+  { rpcUrl = TESTNET_RPC_URL } = {}
+) {
+  const server = new rpc.Server(rpcUrl);
+  const pkVal = xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(gAddress)));
+  const [cfg, rawNonce] = await Promise.all([
+    simulateRegistryView(server, registryAddress, "get_config"),
+    simulateRegistryView(server, registryAddress, "get_nonce", [pkVal]),
+  ]);
+
+  const imageIdHex = cfg?.image_id ? Buffer.from(cfg.image_id).toString("hex").toLowerCase() : "";
+  const networkIdHex = cfg?.network_id
+    ? Buffer.from(cfg.network_id).toString("hex").toLowerCase()
+    : "";
+  if (!imageIdHex || !networkIdHex) {
+    throw new Error(`Registry ${registryAddress} returned incomplete get_config`);
+  }
+  return {
+    imageIdHex,
+    networkIdHex,
+    onChainNonce: BigInt(rawNonce),
+  };
+}
+
+/**
+ * Verifies prover IMAGE_ID, network_id, and on-chain account nonce against the
+ * target Soroban registry BEFORE proving starts (and before any key file is written).
+ */
+export async function assertRegistryMatchesBeforeProving(
+  { proverImageIdHex, networkPassphrase, targetNonce, registryAddress, gAddress },
+  {
+    fetchState = fetchRegistryPrecheckState,
+    allowOffline = false,
+    warn = (msg) => console.warn(msg),
+  } = {}
+) {
+  let expectedNonce;
+  try {
+    expectedNonce = BigInt(String(targetNonce).trim());
+  } catch {
+    throw new Error(`REFUSED: Invalid --nonce value '${targetNonce}' (expected non-negative integer).`);
+  }
+  if (expectedNonce < 0n) {
+    throw new Error(`REFUSED: Invalid --nonce value '${targetNonce}' (must be >= 0).`);
+  }
+
+  let state;
+  try {
+    state = await fetchState(registryAddress, gAddress);
+  } catch (err) {
+    if (allowOffline) {
+      warn(
+        `WARNING: Could not reach Testnet registry ${registryAddress} (${err.message}). Proceeding ONLY because --allow-offline-check was set; the Rust prover still verifies its pinned IMAGE_ID.`
+      );
+      return { checked: false };
+    }
+    throw new Error(
+      `REFUSED: Could not query Testnet registry ${registryAddress} before proving (${err.message}). Pass --allow-offline-check only if you are strictly offline.`
+    );
+  }
+
+  const normalizedProverId = String(proverImageIdHex).trim().toLowerCase();
+  const registryImageId = String(state.imageIdHex).trim().toLowerCase();
+  if (registryImageId !== normalizedProverId) {
+    throw new Error(
+      `REFUSED: Prover IMAGE_ID (${normalizedProverId}) does not match registry ${registryAddress} config.image_id (${registryImageId}). Rebuild pq-recovery-host from this repo so it embeds the pinned guest binary.`
+    );
+  }
+
+  const expectedNetworkId = crypto
+    .createHash("sha256")
+    .update(networkPassphrase, "utf8")
+    .digest("hex");
+  const registryNetworkId = String(state.networkIdHex).trim().toLowerCase();
+  if (registryNetworkId !== expectedNetworkId) {
+    throw new Error(
+      `REFUSED: Network passphrase SHA-256 (${expectedNetworkId}) does not match registry ${registryAddress} config.network_id (${registryNetworkId}).`
+    );
+  }
+
+  const onChainNonce = BigInt(state.onChainNonce);
+  if (onChainNonce !== expectedNonce) {
+    throw new Error(
+      `REFUSED: On-chain nonce for ${gAddress} on registry ${registryAddress} is ${onChainNonce}, but --nonce ${expectedNonce} was requested. Re-run with --nonce ${onChainNonce}.`
+    );
+  }
+
+  return {
+    checked: true,
+    imageIdHex: registryImageId,
+    networkIdHex: registryNetworkId,
+    onChainNonce,
+  };
+}
+
 export function parseArgs(argv) {
   const opts = {
     seed: null,
@@ -222,7 +381,7 @@ Options:
   --pq-key-out <path>          Output path for the secret ML-DSA-44 key file (default: --out with .json -> .pq-key.json; refuses to overwrite)
   --prover-bin <path>          Path to built pq-recovery-host binary (default: <repo>/zkvm/target/release/pq-recovery-host)
   --wsl-distro <name>          WSL2 distro name on Windows (default: Ubuntu)
-  --allow-offline-check        Allow running if Mainnet Horizon safety check cannot connect
+  --allow-offline-check        Allow running if Mainnet Horizon or Testnet registry RPC cannot connect
 `);
       process.exit(0);
     } else {
@@ -258,6 +417,29 @@ async function main() {
   });
   if (guard.checked) {
     console.error("Safety check PASSED: account does not exist on Stellar Mainnet.");
+  }
+
+  // Pre-proving registry compatibility check (IMAGE_ID, network_id, on-chain nonce)
+  // Runs BEFORE proving and BEFORE any secret ML-DSA key file is written.
+  const proverImageIdHex = readProverImageId({
+    proverBin: opts.proverBin,
+    wslDistro: opts.wslDistro,
+  });
+  console.error(`Prover IMAGE_ID:        ${proverImageIdHex}`);
+  const registryCheck = await assertRegistryMatchesBeforeProving(
+    {
+      proverImageIdHex,
+      networkPassphrase: opts.networkPassphrase,
+      targetNonce: opts.nonce,
+      registryAddress: opts.registry,
+      gAddress,
+    },
+    { allowOffline: opts.allowOfflineCheck }
+  );
+  if (registryCheck.checked) {
+    console.error(
+      `Registry check PASSED: IMAGE_ID, network_id, and on-chain nonce (${registryCheck.onChainNonce}) match ${opts.registry}.`
+    );
   }
 
   const outAbs = path.resolve(opts.out);
