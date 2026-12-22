@@ -121,11 +121,14 @@ These are adoption paths for a future audited, production version; the current p
    - The saved ML-DSA-44 key file (`*.pq-key.json`) is the only way to sign for the recovered account. A lost key can be replaced in Registry v2 with a new seed proof, but apps that verify through Recovery Pin will refuse the replacement.
 8. **Classic account signers, thresholds, and `master_weight` are not checked:**  
    - The registry checks Ed25519 seed ownership only. It does not read the classic account's signers, thresholds, or `master_weight`, so for multisig accounts or accounts with a disabled master key, the seed holder alone can create a binding. A protocol version must check these.
+9. **The pinned guest binary cannot be reproduced byte for byte yet:**  
+   - Registry v2 accepts one `IMAGE_ID`, and a fresh build of `zkvm/methods/guest` in another folder gives a different one. The prover therefore uses the committed `zkvm/artifacts/pq-recovery-guest.bin`.
+   - The zkVM tests run that binary and a freshly compiled guest, and check that both journals match `pq_recovery_core`. This tests behavior; it does not prove that the binary matches the source. A production version needs a deterministic Docker build.
 
 ### Recovery Pin Overlay (EIP-8425 Seed-Path Closure)
 
 - **What it is:** Recovery Pin (`contracts/recovery-pin/`, `RecoveryPinContract`) is a companion overlay sitting next to Registry v2 that closes the seed path after the first recovery, ported from EIP-8425's rule that a recovered account can no longer use seed recovery.
-- **Why & how it works:** Registry v2's `register_recovery` overwrites an account's binding whenever a valid proof for the next nonce arrives, keeping the Ed25519 seed as a permanent master key (if the seed leaks later, or if BN254 Groth16 proofs become forgeable after Q-Day, an attacker could re-bind an earlier honest recovery). `RecoveryPinContract` leaves Registry v2 and every existing bundle untouched: permissionless `pin(ed25519_pubkey)` accepts **only** Registry v2's initial `nonce == 0` binding (one-way: no unpin, no admin, no upgrade, no key rotation; Testnet pin fee `232,563` stroops ≈ **`0.0233 XLM`**). Read-only `status` returns `Pinned` while that first binding holds, `Rebound` if Registry v2 is later overwritten via seed recovery, or `Missing` if the registry entry expires; `verify_pinned_signature` verifies CAP-87 ML-DSA-44 signatures only when status is `Pinned`.
+- **Why & how it works:** Registry v2's `register_recovery` overwrites an account's binding whenever a valid proof for the next nonce arrives, keeping the Ed25519 seed as a permanent master key (if the seed leaks later, or if BN254 Groth16 proofs become forgeable after Q-Day, an attacker could re-bind an earlier honest recovery). `RecoveryPinContract` leaves Registry v2 and every existing bundle untouched: permissionless `pin(ed25519_pubkey)` accepts **only** Registry v2's initial `nonce == 0` binding (one-way: no unpin, no admin, no upgrade, no key rotation; Testnet pin fee `232,563` stroops ≈ **`0.0233 XLM`**). Read-only `status` returns `Pinned` while that first binding holds, `Rebound` if Registry v2 is later overwritten via seed recovery, or `Missing` if Registry v2 has no record (a defensive fallback: an archived entry is restored before the call or the call fails, so normal expiry does not produce it); `verify_pinned_signature` verifies CAP-87 ML-DSA-44 signatures only when status is `Pinned`.
 - **Testnet deployment & live pin:** Contract [`CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD`](https://stellar.expert/explorer/testnet/contract/CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD) · live `pin(GDAYWOPT...)` TX [`02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d`](https://stellar.expert/explorer/testnet/tx/02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d) (Ledger `6369378`, `1,192,062` CPU insns, ≈ `0.0233 XLM`).
 - **Honest limits:**
   1. Registry v2 itself still allows re-binding; protection applies only to apps that verify through the pin contract.
@@ -145,7 +148,7 @@ Inside the RISC Zero `v3.2.0` guest (`zkvm/methods/guest/src/main.rs`), the prov
 ed25519_pubkey == Ed25519_basepoint * clamp(SHA-512(seed)[0..32])
 ```
 
-- **Why this stops a scalar-recovering quantum adversary:** Shor's algorithm can recover the Ed25519 private scalar from an on-chain public key, but cannot invert SHA-512 (Grover provides at most a quadratic speedup, leaving 256-bit preimage resistance).
+- **Why this stops a scalar-recovering quantum adversary:** Shor's algorithm can recover the Ed25519 private scalar from an on-chain public key, but that scalar is only the clamped low half of `SHA-512(seed)`. Finding a seed that hashes to it is a preimage search over about 251 bits, or roughly `2^126` evaluations with Grover's quadratic speedup. Accounts derived from a 12-word phrase start from only 128 bits of entropy, so their margin is smaller.
 - **196-byte canonical journal (`crates/pq-recovery-core`)** committed by the guest and reconstructed authoritatively on-chain:
   - `version: u32` (4 B) = `1`
   - `ed25519_pubkey: [u8; 32]` (32 B)
@@ -181,8 +184,8 @@ This contract uses a **monotonic per-account `nonce` (`0 -> 1 -> ...`)** without
 | **STARK proving (12-thread CPU)** | **`251.9 s` – `326.7 s`** (`1,091,291` user cycles, `1,310,720` total cycles, 2 segments, `222,668 B` seal) |
 | **Groth16 wrap (x86_64 Docker)** | **`86.9 s` – `93.9 s`** (`260 B` seal = 4B selector `2f34b762` + 256B BN254 proof) |
 | **Total local proving time** | **`338.8 s` – `420.6 s`** (~5.6–7.0 min) |
-| **On-chain `register_recovery` cost (v2)** | **`37,154,252` CPU insns** (~37.2% of 100M Soroban limit), `2,328 B` persistent write, `963,404` stroops (incl. persistent write + rent at the network default TTL ~120,960 ledgers; contract `extend_ttl(100_000, 500_000)` tops up only once TTL falls below 100,000 ledgers) |
-| **On-chain `verify_bound_signature` cost (v2)** | **`2,344,885` CPU insns** (~2.3% of 100M limit), `8,107` stroops (`0.00081 XLM`) |
+| **On-chain `register_recovery` cost (v2)** | **`37,154,252` CPU insns** (~9.3% of the 400M per-transaction Testnet limit, checked 2026-12-22), `2,328 B` persistent write, `963,404` stroops (incl. persistent write + rent at the network default TTL ~120,960 ledgers; contract `extend_ttl(100_000, 500_000)` tops up only once TTL falls below 100,000 ledgers) |
+| **On-chain `verify_bound_signature` cost (v2)** | **`2,344,885` CPU insns** (~0.6% of the 400M limit), `8,107` stroops (`0.00081 XLM`) |
 
 ---
 
@@ -244,7 +247,7 @@ node scripts/testnet-e2e-verify.mjs demo/testnet-demo-bundle.json demo-judge --s
 
 ### Path 2 — Generate Your Own Recovery Proof Locally (One-Command CLI)
 
-Requires Linux x86_64 or Windows + WSL2 Ubuntu with `rzup` (`v3.2.0`), Docker Engine, and built `pq-recovery-host` (`cargo build --release --manifest-path zkvm/Cargo.toml`).
+Requires Linux x86_64 or Windows + WSL2 Ubuntu with `rzup` (`v3.2.0`), Docker Engine, and built `pq-recovery-host` (`cargo build --release --locked --manifest-path zkvm/Cargo.toml`). Install the script dependencies once with `npm --prefix scripts ci`.
 
 For **bash (Linux/WSL2)**, read the secret silently into a subshell so it never enters shell history (run one block at a time):
 
@@ -273,6 +276,7 @@ node scripts/prove-recovery.mjs --random-demo --out my-second-bundle.json --pq-k
 node scripts/sign-action.mjs --key my-recovery-bundle.pq-key.json --message "authorize-action-1" --out signed-action.json
 ```
 
+- **Pinned guest binary and pre-proving checks:** The prover embeds `zkvm/artifacts/pq-recovery-guest.bin` (SHA-256 `8592b2b07c0a2702581d79f4f6bdf585cb982c2752d0d1dcea4bb6567904749f`, `IMAGE_ID` `2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8`) and refuses to run if the ID differs. Before proving, the CLI also checks the registry's `IMAGE_ID`, its network, and the account nonce on Testnet, so a mismatch fails in seconds instead of after ~6 minutes. `--allow-offline-check` skips the Testnet lookup only if the RPC is unreachable.
 - **Secret ML-DSA-44 key file (`--pq-key-out`):** Before STARK proving starts, `prove-recovery.mjs` writes the newly generated ML-DSA-44 key seed (`format: "dormouse-ml-dsa-44-key-v1"`) to `--pq-key-out` (default: `--out` with `.json` replaced by `.pq-key.json`) using exclusive create-new semantics (never overwrites an existing key) and Unix mode `0600`. On Windows drives mounted under `/mnt/c` in WSL2, `0600` permissions may not apply — move or store key files on an appropriately restricted filesystem. `*.pq-key.json` is listed in `.gitignore`, and the CLI warns if `--pq-key-out` uses a different suffix. Keep this file private and backed up: without it the recovered account cannot sign.
 - **Stdin vs. CLI arguments:** Passing `--seed S...` or `--mnemonic "..."` directly as arguments still works for scripting, but emits a warning because command-line arguments can be recorded in shell history; prefer `--seed -` or `--mnemonic -`.
 - **Post-recovery signing (`scripts/sign-action.mjs`):** Invokes `pq-recovery-host` in sign mode (no ZK proving), verifies `SHA-256(ml_dsa_pubkey)` against `ml_dsa_pubkey_hash_hex`, signs `--message` under `--context` (default `stellar-pq-action-v1`), self-verifies locally, and outputs public JSON only (`stellar_g_address`, `ed25519_pubkey_hex`, `message_hex`, `context_hex`, `signature_hex`).
@@ -333,7 +337,7 @@ node scripts/verify-stellar-sdk-parity.mjs
 cargo test --manifest-path zkvm/Cargo.toml
 ```
 
-> *Why `zkvm` is excluded from the root Cargo workspace:* `risc0-build` compiles the RISC-V guest ELF via `rzup` (Linux x86_64 / macOS arm64 only), so the root `Cargo.toml` excludes `zkvm` to keep `cargo test` portable on native Windows. On Linux/WSL2, `cargo test --manifest-path zkvm/Cargo.toml` executes the real compiled `PQ_RECOVERY_GUEST_ELF` inside `risc0_zkvm::default_executor()` and verifies byte-for-byte journal parity with `pq_recovery_core::compute_recovery_journal` (while full STARK + Groth16 proving is additionally verified end-to-end on Testnet).
+> *Why `zkvm` is excluded from the root Cargo workspace:* `risc0-build` compiles the RISC-V guest ELF via `rzup` (Linux x86_64 / macOS arm64 only), so the root `Cargo.toml` excludes `zkvm` to keep `cargo test` portable on native Windows. On Linux/WSL2, `cargo test --manifest-path zkvm/Cargo.toml` executes both the pinned guest binary and a freshly compiled guest inside `risc0_zkvm::default_executor()` and verifies byte-for-byte journal parity with `pq_recovery_core::compute_recovery_journal` (while full STARK + Groth16 proving is additionally verified end-to-end on Testnet).
 
 ---
 
