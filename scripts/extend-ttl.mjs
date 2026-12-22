@@ -52,6 +52,8 @@ export const STARK_RECORDED_ACCOUNT =
 const SECONDS_PER_LEDGER = 5;
 const FALLBACK_EXTEND_TO = 120_000;
 const SAFETY_MARGIN_LEDGERS = 100;
+// Default absolute target ledger for the 6 STARK entries (past 31 January 2027).
+export const DEFAULT_STARK_TARGET_LEDGER = 7_083_268;
 // Stellar transaction fee is a u32 (max 4,294,967,295 stroops = ~429.5 XLM).
 // Keep a generous safety headroom so a single ExtendFootprintTTL tx never overflows u32.
 export const SAFE_MAX_TX_FEE_STROOPS = 2_500_000_000;
@@ -330,8 +332,14 @@ export async function inspectTtlEntries(server) {
   return { latestLedger, rows };
 }
 
-export function formatTtlTable(label, { latestLedger, rows }) {
-  console.log(`\n=== ${label} (latest ledger: ${latestLedger}) ===`);
+export function formatTtlTable(
+  label,
+  { latestLedger, rows },
+  { starkTargetLedger = DEFAULT_STARK_TARGET_LEDGER } = {}
+) {
+  console.log(
+    `\n=== ${label} (latest ledger: ${latestLedger}, STARK target ledger: ${starkTargetLedger}) ===`
+  );
   for (const r of rows) {
     if (!r.found) {
       console.log(`  - ${r.name.padEnd(32)} | MISSING / ARCHIVED`);
@@ -339,20 +347,78 @@ export function formatTtlTable(label, { latestLedger, rows }) {
     }
     const days = r.daysRemaining.toFixed(2).padStart(6);
     const dateShort = r.approxExpiryUtc.replace(".000Z", "Z");
+    const starkTag = r.stark
+      ? r.liveUntilLedger >= starkTargetLedger
+        ? ` | STARK target ${starkTargetLedger} (OK)`
+        : ` | STARK target ${starkTargetLedger} (needs +${starkTargetLedger - r.liveUntilLedger})`
+      : "";
     console.log(
       `  - ${r.name.padEnd(32)} | liveUntil=${r.liveUntilLedger} | remaining=${String(
         r.ledgersRemaining
-      ).padStart(7)} ledgers (~${days} d) | approx=${dateShort}`
+      ).padStart(7)} ledgers (~${days} d) | approx=${dateShort}${starkTag}`
     );
   }
 }
 
-function parseCliArgs(argv) {
+export function computeStarkExtendTo(
+  latestLedger,
+  starkTargetLedger = DEFAULT_STARK_TARGET_LEDGER
+) {
+  const diff = Math.floor(starkTargetLedger) - Math.floor(latestLedger);
+  return diff > 0 ? diff : 0;
+}
+
+export function planTtlGroups(
+  selectedSpecs,
+  rows,
+  { latestLedger, defaultExtendTo, starkTargetLedger = DEFAULT_STARK_TARGET_LEDGER }
+) {
+  const rowByName = new Map(rows.map((r) => [r.name, r]));
+  const coreSpecs = [];
+  const starkToExtend = [];
+  const starkSkipped = [];
+
+  for (const spec of selectedSpecs) {
+    if (!spec.stark) {
+      coreSpecs.push(spec);
+      continue;
+    }
+    const row = rowByName.get(spec.name);
+    if (row && row.found && row.liveUntilLedger >= starkTargetLedger) {
+      starkSkipped.push({ spec, liveUntilLedger: row.liveUntilLedger });
+    } else {
+      starkToExtend.push(spec);
+    }
+  }
+
+  const starkExtendTo = computeStarkExtendTo(latestLedger, starkTargetLedger);
+  return {
+    coreSpecs,
+    coreExtendTo: defaultExtendTo,
+    starkTargetLedger,
+    starkExtendTo,
+    starkToExtend: starkExtendTo > 0 ? starkToExtend : [],
+    starkSkipped:
+      starkExtendTo > 0
+        ? starkSkipped
+        : [
+            ...starkSkipped,
+            ...starkToExtend.map((spec) => ({
+              spec,
+              liveUntilLedger: rowByName.get(spec.name)?.liveUntilLedger ?? null,
+            })),
+          ],
+  };
+}
+
+export function parseCliArgs(argv) {
   let checkOnly = false;
   let simulateOnly = false;
   let sourceAlias = null;
   let entryIndices = null;
   let extendToOverride = null;
+  let starkExtendToLedger = DEFAULT_STARK_TARGET_LEDGER;
+  let starkExtendToProvided = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--check") {
@@ -378,6 +444,12 @@ function parseCliArgs(argv) {
       extendToOverride = Number(argv[++i]);
     } else if (arg.startsWith("--extend-to=")) {
       extendToOverride = Number(arg.slice("--extend-to=".length));
+    } else if (arg === "--stark-extend-to") {
+      starkExtendToLedger = Number(argv[++i]);
+      starkExtendToProvided = true;
+    } else if (arg.startsWith("--stark-extend-to=")) {
+      starkExtendToLedger = Number(arg.slice("--stark-extend-to=".length));
+      starkExtendToProvided = true;
     } else if (arg === "-h" || arg === "--help") {
       printUsage();
       process.exit(0);
@@ -385,16 +457,40 @@ function parseCliArgs(argv) {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  return { checkOnly, simulateOnly, sourceAlias, entryIndices, extendToOverride };
+  if (
+    starkExtendToProvided &&
+    (!Number.isInteger(starkExtendToLedger) || starkExtendToLedger <= 0)
+  ) {
+    throw new Error("--stark-extend-to must be a positive integer absolute target ledger.");
+  }
+  return {
+    checkOnly,
+    simulateOnly,
+    sourceAlias,
+    entryIndices,
+    extendToOverride,
+    starkExtendToLedger,
+  };
 }
 
 function printUsage() {
   console.log(
     [
       "Usage:",
-      "  node scripts/extend-ttl.mjs --check",
-      "  node scripts/extend-ttl.mjs --source <stellar-cli-testnet-identity> [--simulate-only] [--entries 1,2,...] [--extend-to <ledgers>]",
+      "  node scripts/extend-ttl.mjs --check [--stark-extend-to <ledger>]",
+      "  node scripts/extend-ttl.mjs --source <stellar-cli-testnet-identity> [--simulate-only] [--entries 1,2,...] [--extend-to <ledgers>] [--stark-extend-to <ledger>]",
       "  STELLAR_SECRET_KEY=S... node scripts/extend-ttl.mjs",
+      "",
+      "Options:",
+      "  --check                      Print current TTLs and targets without sending transactions.",
+      "  --simulate-only              Simulate ExtendFootprintTTL transactions without sending.",
+      "  --source <alias>             Stellar CLI Testnet identity alias to pay fees.",
+      "  --entries 1,2,...            Comma-separated 1-based entry indices to process.",
+      "  --extend-to <ledgers>        Relative ledger TTL for core entries 1-11 (default: maxEntryTtl - 100).",
+      `  --stark-extend-to <ledger>   Absolute target ledger for STARK entries 12-17 (default: ${DEFAULT_STARK_TARGET_LEDGER},`,
+      "                               ~31 January 2027). STARK entries already at or above this ledger are skipped",
+      "                               with 0 fee; entries below it are extended in separate transaction(s) with",
+      "                               relative extendTo = targetLedger - latestLedger.",
       "",
       "Extends TTL for all 17 Dormouse Testnet Soroban entries (automatically splitting",
       "into multiple ExtendFootprintTTL transactions if a single batch exceeds the u32 safety budget):",
@@ -494,6 +590,10 @@ export async function extendTtlBatchList(
       maxEntryTtl !== null ? maxEntryTtl - SAFETY_MARGIN_LEDGERS : FALLBACK_EXTEND_TO;
   }
 
+  if (specs.length === 0) {
+    return [];
+  }
+
   const results = [];
   const queue = [specs];
 
@@ -516,7 +616,8 @@ export async function extendTtlBatchList(
 
     if (plan.totalFeeEst > SAFE_MAX_TX_FEE_STROOPS) {
       const scale = SAFE_MAX_TX_FEE_STROOPS / plan.totalFeeEst;
-      const scaledExtendTo = Math.max(FALLBACK_EXTEND_TO, Math.floor(extendTo * scale));
+      const minFloor = Math.min(FALLBACK_EXTEND_TO, extendTo);
+      const scaledExtendTo = Math.max(minFloor, Math.min(extendTo, Math.floor(extendTo * scale)));
       console.log(
         `Single-entry batch [${batch[0].name}] fee (${plan.totalFeeEst.toLocaleString()} stroops) exceeds safety budget (${SAFE_MAX_TX_FEE_STROOPS.toLocaleString()} stroops). Scaling extendTo ${extendTo} -> ${scaledExtendTo} ledgers (~${(
           (scaledExtendTo * SECONDS_PER_LEDGER) /
@@ -595,9 +696,14 @@ export async function extendTtlBatchList(
 }
 
 async function main() {
-  const { checkOnly, simulateOnly, sourceAlias, entryIndices, extendToOverride } = parseCliArgs(
-    process.argv.slice(2)
-  );
+  const {
+    checkOnly,
+    simulateOnly,
+    sourceAlias,
+    entryIndices,
+    extendToOverride,
+    starkExtendToLedger,
+  } = parseCliArgs(process.argv.slice(2));
   const server = new rpc.Server(TESTNET_RPC_URL);
 
   const archival = await readArchivalSettings(server);
@@ -609,19 +715,31 @@ async function main() {
         ? maxEntryTtl - SAFETY_MARGIN_LEDGERS
         : FALLBACK_EXTEND_TO;
 
+  const before = await inspectTtlEntries(server);
+  const starkRelativeExtendTo = computeStarkExtendTo(before.latestLedger, starkExtendToLedger);
+
   console.log(
     `Soroban Testnet StateArchival maxEntryTtl=${
       maxEntryTtl !== null ? maxEntryTtl : "unreadable (using fallback)"
     }${
       archival?.minPersistentTtl != null ? `, minPersistentTtl=${archival.minPersistentTtl}` : ""
-    } -> target extendTo=${extendTo} ledgers (~${(
+    } -> core (1-11) target extendTo=${extendTo} ledgers (~${(
       (extendTo * SECONDS_PER_LEDGER) /
       86_400
     ).toFixed(2)} days)`
   );
+  console.log(
+    `STARK (12-17) target ledger=${starkExtendToLedger} (default ${DEFAULT_STARK_TARGET_LEDGER}, ~2027-01-31) -> relative extendTo=${starkRelativeExtendTo} ledgers (~${(
+      (starkRelativeExtendTo * SECONDS_PER_LEDGER) /
+      86_400
+    ).toFixed(2)} days from latest ledger ${before.latestLedger})`
+  );
 
-  const before = await inspectTtlEntries(server);
-  formatTtlTable(checkOnly ? "TTL Check (Read-Only)" : "BEFORE ExtendFootprintTTL", before);
+  formatTtlTable(
+    checkOnly ? "TTL Check (Read-Only)" : "BEFORE ExtendFootprintTTL",
+    before,
+    { starkTargetLedger: starkExtendToLedger }
+  );
 
   if (checkOnly) {
     const missing = before.rows.filter((r) => !r.found);
@@ -652,22 +770,64 @@ async function main() {
     );
   }
 
-  const signer = resolveTestnetSigner(sourceAlias);
-  console.log(
-    `\n${simulateOnly ? "Simulating" : "Submitting"} ExtendFootprintTTL for ${
-      selectedSpecs.length
-    }/${allSpecs.length} entries from ${signer.publicKey()}...`
-  );
-
-  await extendTtlBatchList(server, signer, {
-    specs: selectedSpecs,
-    targetExtendTo: extendTo,
-    simulateOnly,
+  const plan = planTtlGroups(selectedSpecs, before.rows, {
+    latestLedger: before.latestLedger,
+    defaultExtendTo: extendTo,
+    starkTargetLedger: starkExtendToLedger,
   });
+
+  if (plan.starkSkipped.length > 0) {
+    console.log(
+      `\nSTARK entries already at or above target ledger ${plan.starkTargetLedger} (skipped, extendTo=0, fee=0 stroops / 0.0000 XLM):`
+    );
+    for (const item of plan.starkSkipped) {
+      console.log(
+        `  - ${item.spec.name.padEnd(32)} | liveUntil=${item.liveUntilLedger} >= ${plan.starkTargetLedger} | skipped (fee=0)`
+      );
+    }
+  }
+
+  const totalToExtend = plan.coreSpecs.length + plan.starkToExtend.length;
+  if (totalToExtend === 0) {
+    console.log("\nNo entries need TTL extension. Total fee: 0 stroops (0.0000 XLM).");
+    return;
+  }
+
+  const signer = resolveTestnetSigner(sourceAlias);
+
+  if (plan.coreSpecs.length > 0) {
+    console.log(
+      `\n${simulateOnly ? "Simulating" : "Submitting"} core ExtendFootprintTTL for ${
+        plan.coreSpecs.length
+      } entries (extendTo=${plan.coreExtendTo}) from ${signer.publicKey()}...`
+    );
+    await extendTtlBatchList(server, signer, {
+      specs: plan.coreSpecs,
+      targetExtendTo: plan.coreExtendTo,
+      simulateOnly,
+    });
+  }
+
+  if (plan.starkToExtend.length > 0) {
+    console.log(
+      `\n${simulateOnly ? "Simulating" : "Submitting"} separate STARK ExtendFootprintTTL for ${
+        plan.starkToExtend.length
+      } entries (target ledger=${plan.starkTargetLedger}, relative extendTo=${
+        plan.starkExtendTo
+      }) from ${signer.publicKey()}...`
+    );
+    await extendTtlBatchList(server, signer, {
+      specs: plan.starkToExtend,
+      targetExtendTo: plan.starkExtendTo,
+      simulateOnly,
+    });
+  }
 
   if (!simulateOnly) {
     const after = await inspectTtlEntries(server);
-    formatTtlTable("AFTER ExtendFootprintTTL", after);
+    formatTtlTable("AFTER ExtendFootprintTTL", after, {
+      starkTargetLedger: starkExtendToLedger,
+    });
   }
 }
 

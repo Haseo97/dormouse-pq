@@ -7,7 +7,13 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { deriveSep5Keypair } from "./sep5.mjs";
-import { buildTtlLedgerKeys } from "./extend-ttl.mjs";
+import {
+  buildTtlLedgerKeys,
+  computeStarkExtendTo,
+  DEFAULT_STARK_TARGET_LEDGER,
+  parseCliArgs as parseExtendTtlArgs,
+  planTtlGroups,
+} from "./extend-ttl.mjs";
 import {
   assertNotMainnetAccount,
   assertPqKeyOutDoesNotExist,
@@ -313,6 +319,78 @@ test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 6 STARK e
       "STARK Nonce (GB6IQLAZ...)",
     ]
   );
+});
+
+test("extend-ttl plans STARK entries separately with default target 7083268 and --stark-extend-to override", () => {
+  const specs = buildTtlLedgerKeys();
+  assert.equal(DEFAULT_STARK_TARGET_LEDGER, 7_083_268);
+
+  // Default CLI parsing and --stark-extend-to override / validation
+  assert.equal(parseExtendTtlArgs([]).starkExtendToLedger, DEFAULT_STARK_TARGET_LEDGER);
+  assert.equal(
+    parseExtendTtlArgs(["--stark-extend-to", "7500000"]).starkExtendToLedger,
+    7_500_000
+  );
+  assert.equal(
+    parseExtendTtlArgs(["--stark-extend-to=7600000"]).starkExtendToLedger,
+    7_600_000
+  );
+  assert.throws(() => parseExtendTtlArgs(["--stark-extend-to", "0"]), /positive integer/i);
+  assert.throws(() => parseExtendTtlArgs(["--stark-extend-to", "abc"]), /positive integer/i);
+
+  // Relative extendTo computation
+  assert.equal(computeStarkExtendTo(6_390_729, DEFAULT_STARK_TARGET_LEDGER), 692_539);
+  assert.equal(computeStarkExtendTo(7_083_268, DEFAULT_STARK_TARGET_LEDGER), 0);
+  assert.equal(computeStarkExtendTo(7_100_000, DEFAULT_STARK_TARGET_LEDGER), 0);
+
+  // When all 6 STARK entries are already >= 7,083,268, they are skipped while core 11 keep defaultExtendTo
+  const rowsFunded = specs.map((s) => ({
+    name: s.name,
+    stark: Boolean(s.stark),
+    found: true,
+    liveUntilLedger: s.stark ? 7_083_370 : 9_490_658,
+  }));
+  const fundedPlan = planTtlGroups(specs, rowsFunded, {
+    latestLedger: 6_390_729,
+    defaultExtendTo: 3_110_300,
+    starkTargetLedger: DEFAULT_STARK_TARGET_LEDGER,
+  });
+  assert.equal(fundedPlan.coreSpecs.length, 11);
+  assert.equal(fundedPlan.coreExtendTo, 3_110_300);
+  assert.equal(fundedPlan.starkToExtend.length, 0);
+  assert.equal(fundedPlan.starkSkipped.length, 6);
+  assert.equal(fundedPlan.starkExtendTo, 692_539);
+
+  // When some STARK entries fall below the target, only those are scheduled in the separate STARK group
+  const rowsPartial = specs.map((s) => ({
+    name: s.name,
+    stark: Boolean(s.stark),
+    found: true,
+    liveUntilLedger: s.name.includes("STARK Verifier") ? 7_000_000 : s.stark ? 7_083_370 : 9_490_658,
+  }));
+  const partialPlan = planTtlGroups(specs, rowsPartial, {
+    latestLedger: 6_390_729,
+    defaultExtendTo: 3_110_300,
+    starkTargetLedger: DEFAULT_STARK_TARGET_LEDGER,
+  });
+  assert.equal(partialPlan.coreSpecs.length, 11);
+  assert.deepEqual(
+    partialPlan.starkToExtend.map((s) => s.name),
+    ["STARK Verifier instance", "STARK Verifier WASM code"]
+  );
+  assert.equal(partialPlan.starkSkipped.length, 4);
+  assert.equal(partialPlan.starkExtendTo, 692_539);
+
+  // Higher --stark-extend-to schedules all 6 STARK entries with relative extendTo = target - latestLedger
+  const overridePlan = planTtlGroups(specs, rowsFunded, {
+    latestLedger: 6_390_729,
+    defaultExtendTo: 3_110_300,
+    starkTargetLedger: 7_500_000,
+  });
+  assert.equal(overridePlan.coreSpecs.length, 11);
+  assert.equal(overridePlan.starkToExtend.length, 6);
+  assert.equal(overridePlan.starkSkipped.length, 0);
+  assert.equal(overridePlan.starkExtendTo, 7_500_000 - 6_390_729);
 });
 
 test("prove-recovery --stark parses flags, verifies prover config, checks registry/nonce, and builds stdin payload", async () => {
