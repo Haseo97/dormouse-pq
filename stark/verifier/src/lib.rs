@@ -11,7 +11,7 @@
 //! `zk_blinding`). No formal zero-knowledge proof or cryptographic audit has been completed.
 //!
 //! Parameters pinned at compile time:
-//! - `k96_b6_q13_p18` (log_blowup = 6, n_queries = 13, pow_bits = 18, fold_step = 2)
+//! - `j96_b8_q22_p16` (log_blowup = 8, n_queries = 22, pow_bits = 16, fold_step = 2)
 //! - `LOG_N_ROWS = 8` (256 rows), `N_TRACE_COLS = 260`, `N_PREPROCESSED_COLS = 16`, 292 constraints
 //! - `DOMAIN_TAG = b"dormouse-pq/stark-recovery/v0001"`
 //! - `PREPROCESSED_ROOT` pinned as a compile-time constant (never read from proof).
@@ -45,19 +45,19 @@ use crate::soroban_keccak::{
     EnvGuard, SorobanKeccakChannel, SorobanKeccakHasher, SorobanKeccakMerkleChannel,
 };
 
-/// Pinned S-two PCS parameters (`k96_b6_q13_p18`, 256 rows) — NEVER read from the proof.
-const LOG_BLOWUP: u32 = 6;
-const N_QUERIES: usize = 13;
-const POW_BITS: u32 = 18;
+/// Pinned S-two PCS parameters (`j96_b8_q22_p16`, 256 rows) — NEVER read from the proof.
+const LOG_BLOWUP: u32 = 8;
+const N_QUERIES: usize = 22;
+const POW_BITS: u32 = 16;
 const FOLD_STEP: u32 = 2;
 
-/// Pinned Keccak-256 Merkle root of the 16x256 preprocessed table at `log_blowup = 6`:
-/// `281dae2f9b963a1d4b8fdc14c89905aa90da61159339e74e5d4e559b1658ea1b`.
+/// Pinned Keccak-256 Merkle root of the 16x256 preprocessed table at `log_blowup = 8`:
+/// `036cd410a78339e8264470024bea82e3165f65fd037fe9e447e1e93331560ebc`.
 pub const PREPROCESSED_ROOT: [u8; 32] = [
-    0x28, 0x1d, 0xae, 0x2f, 0x9b, 0x96, 0x3a, 0x1d,
-    0x4b, 0x8f, 0xdc, 0x14, 0xc8, 0x99, 0x05, 0xaa,
-    0x90, 0xda, 0x61, 0x15, 0x93, 0x39, 0xe7, 0x4e,
-    0x5d, 0x4e, 0x55, 0x9b, 0x16, 0x58, 0xea, 0x1b,
+    0x03, 0x6c, 0xd4, 0x10, 0xa7, 0x83, 0x39, 0xe8,
+    0x26, 0x44, 0x70, 0x02, 0x4b, 0xea, 0x82, 0xe3,
+    0x16, 0x5f, 0x65, 0xfd, 0x03, 0x7f, 0xe9, 0xe4,
+    0x47, 0xe1, 0xe9, 0x33, 0x31, 0x56, 0x0e, 0xbc,
 ];
 
 const EXPECTED_CONFIG: PcsConfig = PcsConfig {

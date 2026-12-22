@@ -2,7 +2,7 @@
 name = "dormouse-stark-prover"
 version = "0.1.0"
 edition = "2024"
-description = "Dormouse Stage 3 prototype prover: S-two Circle STARK (k96, 256 rows, blinded) + FIPS 204 ML-DSA-44"
+description = "Dormouse Stage 3 prototype prover: S-two Circle STARK (j96_b8_q22_p16, 256 rows, blinded) + FIPS 204 ML-DSA-44"
 
 [dependencies]
 anyhow = "1.0"

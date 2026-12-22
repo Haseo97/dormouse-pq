@@ -34,7 +34,7 @@ import { runHostBinary, runStarkProverBinary, toHostPath } from "./host-runner.m
 export const DEFAULT_TESTNET_REGISTRY =
   "CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V";
 export const DEFAULT_TESTNET_STARK_REGISTRY = "";
-export const STARK_PROOF_SYSTEM_ID = "s2-stark-k96-v1";
+export const STARK_PROOF_SYSTEM_ID = "s2-stark-j96_b8_q22_p16-v1";
 export const STARK_DOMAIN_TAG = "dormouse-pq/stark-recovery/v0001";
 export const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
 export const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";

@@ -2,7 +2,7 @@
 name = "stark-verifier"
 version = "0.1.0"
 edition = "2024"
-description = "Dormouse Stage 3 prototype Soroban verifier: S-two Circle STARK (k96, 256 rows, blinded) + Ed25519 scalar check"
+description = "Dormouse Stage 3 prototype Soroban verifier: S-two Circle STARK (j96_b8_q22_p16, 256 rows, blinded) + Ed25519 scalar check"
 
 [lib]
 crate-type = ["rlib"]

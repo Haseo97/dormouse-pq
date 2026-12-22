@@ -58,19 +58,19 @@ use crate::sha512_air::{
 };
 use crate::trace_gen::{generate_preprocessed_natural, generate_trace_natural_with_blinding};
 
-pub const PROOF_SYSTEM_ID: &str = "s2-stark-k96-v1";
+pub const PROOF_SYSTEM_ID: &str = "s2-stark-j96_b8_q22_p16-v1";
 const KEY_FILE_FORMAT: &str = "dormouse-ml-dsa-44-key-v1";
 const DEFAULT_ACTION_CONTEXT: &str = "stellar-pq-action-v1";
 const KEY_FILE_WARNING: &str =
     "SECRET ML-DSA-44 RECOVERY KEY — NEVER SHARE OR COMMIT THIS FILE. Without this file the recovered account cannot sign.";
 pub const EXPECTED_PREPROCESSED_ROOT_HEX: &str =
-    "281dae2f9b963a1d4b8fdc14c89905aa90da61159339e74e5d4e559b1658ea1b";
+    "036cd410a78339e8264470024bea82e3165f65fd037fe9e447e1e93331560ebc";
 
-/// Pinned S-two PCS parameters matching `StarkVerifierContract` (`k96_b6_q13_p18`).
+/// Pinned S-two PCS parameters matching `StarkVerifierContract` (`j96_b8_q22_p16`).
 pub fn pinned_pcs_config() -> PcsConfig {
     PcsConfig {
-        pow_bits: 18,
-        fri_config: FriConfig::new(0, 6, 13, 2),
+        pow_bits: 16,
+        fri_config: FriConfig::new(0, 8, 22, 2),
         min_lifting_log_size: 0,
     }
 }

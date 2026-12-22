@@ -77,7 +77,7 @@ struct ForgedFixture {
 fn load_honest_fixture() -> HonestFixture {
     let raw = include_str!("../tests/fixtures/honest_nonce0.json");
     let f: HonestFixture = serde_json::from_str(raw).expect("valid honest_nonce0.json");
-    assert_eq!(f.proof_system, "s2-stark-k96-v1");
+    assert_eq!(f.proof_system, "s2-stark-j96_b8_q22_p16-v1");
     assert_eq!(f.registry_address, TEST_RECOVERY_ADDR);
     assert_eq!(f.network_passphrase, TESTNET_PASSPHRASE);
     assert_eq!(f.nonce, 0);
@@ -925,6 +925,40 @@ fn test_real_wasm_cross_contract_benchmark_and_security() {
         );
     }
 
+    // 5. Real WASM rejects legacy k96_b6_q13_p18 proof with Contract(2)
+    {
+        let env_leg = Env::default();
+        let v_id = env_leg.register(verifier_wasm.as_slice(), ());
+        let r_addr = Address::from_str(&env_leg, TEST_RECOVERY_ADDR);
+        let n_id = BytesN::from_array(&env_leg, &stellar_network_id(TESTNET_PASSPHRASE));
+        env_leg.register_at(&r_addr, recovery_wasm.as_slice(), (v_id, n_id));
+
+        let leg: HonestFixture = serde_json::from_str(include_str!(
+            "../tests/fixtures/legacy_k96_b6_q13_p18.json"
+        ))
+        .expect("valid legacy_k96_b6_q13_p18.json");
+        assert_eq!(leg.proof_system, "s2-stark-k96-v1");
+        let l_args: soroban_sdk::Vec<Val> = (
+            BytesN::from_array(&env_leg, &hex_arr::<32>(&leg.ed25519_pubkey_hex)),
+            BytesN::from_array(&env_leg, &hex_arr::<32>(&leg.scalar_hex)),
+            BytesN::from_array(&env_leg, &hex_arr::<1312>(&leg.ml_dsa_pubkey_hex)),
+            BytesN::from_array(&env_leg, &hex_arr::<2420>(&leg.ml_dsa_signature_hex)),
+            Bytes::from_slice(&env_leg, &hex::decode(&leg.journal_hex).unwrap()),
+            Bytes::from_slice(&env_leg, &hex::decode(&leg.proof_hex).unwrap()),
+        )
+            .into_val(&env_leg);
+        let l_res = env_leg.try_invoke_contract::<crate::RecoveryRecord, soroban_sdk::InvokeError>(
+            &r_addr,
+            &Symbol::new(&env_leg, "register_recovery"),
+            l_args,
+        );
+        assert_eq!(
+            l_res,
+            Err(Ok(soroban_sdk::InvokeError::Contract(2))),
+            "real WASM must reject legacy k96_b6_q13_p18 proof with Contract(2)"
+        );
+    }
+
     std::println!("=== REAL WASM CROSS-CONTRACT MEASUREMENT (soroban-sdk 30.0.0) ===");
     std::println!(
         "stark_verifier.wasm: {} B ({:.1}% of {} B), fp_items={}, exports={:?}",
@@ -961,5 +995,77 @@ fn test_real_wasm_cross_contract_benchmark_and_security() {
         tx_bytes,
         tx_bytes as f64 / TX_SIZE_LIMIT as f64 * 100.0,
         TX_SIZE_LIMIT
+    );
+}
+
+#[test]
+fn test_legacy_k96_b6_q13_p18_proof_rejected_error_2() {
+    let env = Env::default();
+    let (_, _, client) = deploy_pair(&env);
+    let raw = include_str!("../tests/fixtures/legacy_k96_b6_q13_p18.json");
+    let leg: HonestFixture = serde_json::from_str(raw).expect("valid legacy_k96_b6_q13_p18.json");
+    assert_eq!(leg.proof_system, "s2-stark-k96-v1");
+    let (pk, scalar, ml_pk, ml_sig, journal, proof) = fixture_args(&env, &leg);
+
+    let res = client.try_register_recovery(&pk, &scalar, &ml_pk, &ml_sig, &journal, &proof);
+    assert_eq!(
+        res,
+        Err(Ok(RegistryError::InvalidZkProof)),
+        "legacy k96_b6_q13_p18 proof must be rejected with #2 (InvalidZkProof)"
+    );
+}
+
+#[test]
+fn test_proof_200_random_byte_flips_all_return_error_2() {
+    // Recorded deterministic PRNG seed (SplitMix64) for reproducible 200 random 1-byte flip test.
+    const RANDOM_FLIP_SEED: u64 = 0x5EED_1B22_2026_0001;
+    const NUM_FLIPS: usize = 200;
+
+    fn splitmix64(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    let f = load_honest_fixture();
+    let orig_proof = hex::decode(&f.proof_hex).unwrap();
+    let proof_len = orig_proof.len();
+
+    let mut state = RANDOM_FLIP_SEED;
+    let mut used = std::collections::BTreeSet::new();
+    let mut positions = std::vec::Vec::with_capacity(NUM_FLIPS);
+    while positions.len() < NUM_FLIPS {
+        let pos = (splitmix64(&mut state) as usize) % proof_len;
+        if used.insert(pos) {
+            let mask = ((splitmix64(&mut state) % 255) + 1) as u8;
+            positions.push((pos, mask));
+        }
+    }
+
+    let env = Env::default();
+    let (_, _, client) = deploy_pair(&env);
+    let (pk, scalar, ml_pk, ml_sig, journal, _) = fixture_args(&env, &f);
+
+    for (idx, &(pos, mask)) in positions.iter().enumerate() {
+        let mut bad_proof = orig_proof.clone();
+        bad_proof[pos] ^= mask;
+        let res = client.try_register_recovery(
+            &pk,
+            &scalar,
+            &ml_pk,
+            &ml_sig,
+            &journal,
+            &Bytes::from_slice(&env, &bad_proof),
+        );
+        assert_eq!(
+            res,
+            Err(Ok(RegistryError::InvalidZkProof)),
+            "flip #{idx} at byte {pos} (xor 0x{mask:02x}) was not rejected with #2"
+        );
+    }
+    std::println!(
+        "200 random 1-byte proof flips (seed=0x{RANDOM_FLIP_SEED:016x}, proof_len={proof_len}): {NUM_FLIPS}/{NUM_FLIPS} rejected with #2"
     );
 }
