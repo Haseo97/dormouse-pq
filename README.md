@@ -77,7 +77,7 @@ These are adoption paths for a future audited, production version; the current p
 - **Stellar Development Foundation (SDF) & protocol community:** Serves as a concrete, measurable Soroban reference artifact and resource profile for the community design discussion on dormant account recovery planned in SDF's [Quantum Preparedness Update](https://stellar.org/blog/foundation-news/stellars-quantum-preparedness-update).
 
 ### On-Chain Cost
-- **Recorded Testnet `register_recovery` fee:** **`963,404` stroops (≈ `0.0963 XLM`)** on Stellar Testnet (TX [`2b7fc90c...`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675), including `37,154,252` CPU instructions plus persistent write & rent for the 1,312-byte ML-DSA-44 public key at the network default TTL of ~120,960 ledgers; the contract's `extend_ttl(100_000, 500_000)` tops up only once remaining TTL drops below 100,000 ledgers).
+- **Recorded Testnet `register_recovery` fees:** **`963,404` stroops (≈ `0.0963 XLM`)** in TX [`2b7fc90c...`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Ledger `6293375`) and **`1,818,519` stroops (≈ `0.1819 XLM`)** in TX [`9da37439...`](https://stellar.expert/explorer/testnet/tx/9da374398b6f142bdef391df4d9d007e620d846059d7d5d8922a561ccb5b9a53) (Ledger `6378374`); both executed `37,154,252` CPU instructions and wrote `2,328` persistent bytes for the 1,312-byte ML-DSA-44 public key at the network default TTL (~120,960 ledgers; the contract's `extend_ttl(100_000, 500_000)` tops up only once remaining TTL drops below 100,000 ledgers).
 - **Mainnet note:** Actual Mainnet fees depend on live network fee configuration and state rent parameters.
 
 ---
@@ -85,7 +85,7 @@ These are adoption paths for a future audited, production version; the current p
 ## Security & Honesty Limitations
 
 > **NEVER USE A REAL STELLAR MAINNET SEED OR MNEMONIC WITH THIS PROTOTYPE.**  
-> This repository is an audited-free hackathon reference prototype for **Stellar Testnet only**. The local CLI refuses Mainnet passphrases and checks Stellar Mainnet Horizon to reject active Mainnet accounts.
+> This repository is an unaudited hackathon reference prototype for **Stellar Testnet only**. The local CLI refuses Mainnet passphrases and checks Stellar Mainnet Horizon to reject active Mainnet accounts.
 
 1. **The Groth16 / BN254 proof wrapper is NOT quantum-safe:**  
    - The inner RISC Zero STARK (FRI + Poseidon2) and the bound **ML-DSA-44** signature (NIST FIPS 204 via CAP-87) are post-quantum components.
@@ -105,6 +105,10 @@ These are adoption paths for a future audited, production version; the current p
 6. **Mainnet safety check privacy disclosure:**  
    - Before invoking the local prover, `scripts/prove-recovery.mjs` queries Stellar's **public Mainnet Horizon** (`https://horizon.stellar.org/accounts/<G>`) by sending the derived **public `G...` address** (never the `S...` seed or mnemonic) so active/funded Mainnet accounts are hard-refused.
    - If you require strict zero-network privacy during proving (e.g. air-gapped environment) and are 100% sure the seed is a disposable Testnet key, pass `--allow-offline-check`.
+7. **ML-DSA key file custody:**  
+   - The saved ML-DSA-44 key file (`*.pq-key.json`) is the only way to sign for the recovered account. A lost key can be replaced in Registry v2 with a new seed proof, but apps that verify through Recovery Pin will refuse the replacement.
+8. **Classic account signers, thresholds, and `master_weight` are not checked:**  
+   - The registry checks Ed25519 seed ownership only. It does not read the classic account's signers, thresholds, or `master_weight`, so for multisig accounts or accounts with a disabled master key, the seed holder alone can create a binding. A protocol version must check these.
 
 ### Recovery Pin Overlay (EIP-8425 Seed-Path Closure)
 
@@ -171,6 +175,7 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 | **`RecoveryRegistryContract` v2 (active, with pre-checks `#7..#13`)** | Contract: `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V` <br> Deploy TX: `851e753175b1ed205d77c4a54d12d77452b835215aacd476c72690e9beaf8389` (Ledger `6293049`) | `15,217 B` WASM (`959,686` CPU insns, `213,997` stroops), pinned `IMAGE_ID = 2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8` |
 | **Live v2 `register_recovery` (`GDAYWOPT...K3ZOIXAW`)** | TX: `2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675` (Ledger `6293375`) | `SUCCESS` — `37,154,252` CPU insns, `963,404` stroops (`nonce 0 -> 1`) |
 | **Live v2 `verify_bound_signature` (post-recovery ML-DSA-44 auth)** | TX: `94860b8515042d8bf8b1330de6e2457859c840d3c751e912be5e4bbf1f80a52b` (Ledger `6293377`) | `SUCCESS` (`true`) — `2,344,885` CPU insns, `8,107` stroops |
+| **Live v2 E2E recovery + saved-key sign (`GCL44XS7...OJ35G63`, disposable Testnet account)** | TX: [`9da374398b6f142bdef391df4d9d007e620d846059d7d5d8922a561ccb5b9a53`](https://stellar.expert/explorer/testnet/tx/9da374398b6f142bdef391df4d9d007e620d846059d7d5d8922a561ccb5b9a53) (Ledger `6378374`) | `SUCCESS` — `37,154,252` CPU insns, `1,818,519` stroops (`nonce 0 -> 1`). Key saved before proving, then a new message signed via `scripts/sign-action.mjs` and checked via **simulated** `verify_bound_signature` (not a submitted tx): valid = `true` (`2,344,885` insns), 1-byte tampered = rejected (`Error(Crypto, InvalidInput)`) |
 | **`RecoveryPinContract` (EIP-8425 seed-path overlay)** | Contract: [`CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD`](https://stellar.expert/explorer/testnet/contract/CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD) <br> Deploy TX: [`9a4ee278e90a7f53c9e66aeed3bc94c1a7464676e45e97329b82c5dd154122f0`](https://stellar.expert/explorer/testnet/tx/9a4ee278e90a7f53c9e66aeed3bc94c1a7464676e45e97329b82c5dd154122f0) (Ledger `6369370`) | `8,278 B` optimized WASM (`853,118` CPU insns, `155,909` stroops), pointed at Registry v2 `CCN7...2O4V` |
 | **Live `pin` (`GDAYWOPT...K3ZOIXAW`, `nonce = 0`)** | TX: [`02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d`](https://stellar.expert/explorer/testnet/tx/02dd0d955b0f126772647844b5db1596e2ce7b5d1501f56299abefc1ddaec73d) (Ledger `6369378`) | `SUCCESS` (`Pinned`) — `1,192,062` CPU insns, `232,563` stroops (≈ `0.0233 XLM`); simulated `verify_pinned_signature` valid = `true` (`2,985,331` insns), tampered = rejected |
 | **Live v2 Attack Checks (on `CCN7EQRN...2O4V`)** | Front-run ML-DSA pubkey swap (`#10 ML_DSA_KEY_MISMATCH`), corrupt ML-DSA sig (`CAP-87 Error(Crypto, InvalidInput)`), tampered Groth16 seal (`#2 INVALID_ZK_PROOF`), and post-bind replay of `GDAYWOPT...` (`#13 NONCE_MISMATCH`) | All 4 rejected on live Stellar Testnet (`scripts/testnet-e2e-verify.mjs`) |
@@ -216,23 +221,39 @@ node scripts/testnet-e2e-verify.mjs demo/testnet-demo-bundle.json demo-judge --s
 
 ### Path 2 — Generate Your Own Recovery Proof Locally (One-Command CLI)
 
-Requires Linux x86_64 or Windows + WSL2 Ubuntu with `rzup` (`v3.2.0`), Docker Engine, and built `pq-recovery-host` (`cargo build --release --manifest-path zkvm/Cargo.toml`):
+Requires Linux x86_64 or Windows + WSL2 Ubuntu with `rzup` (`v3.2.0`), Docker Engine, and built `pq-recovery-host` (`cargo build --release --manifest-path zkvm/Cargo.toml`).
+
+For **bash (Linux/WSL2)**, read the secret silently into a subshell so it never enters shell history (run one block at a time):
+
+From a disposable Testnet Ed25519 secret seed (`S...`):
 
 ```bash
-# From a disposable Testnet Ed25519 secret seed (S...)
-node scripts/prove-recovery.mjs --seed S... --out my-recovery-bundle.json
-
-# From a disposable Testnet SEP-5 mnemonic (m/44'/148'/0')
-node scripts/prove-recovery.mjs --mnemonic "word1 ... word12" --account-index 0 --out my-recovery-bundle.json
-
-# Generate a fresh disposable random Testnet demo bundle
-node scripts/prove-recovery.mjs --random-demo --out demo/testnet-demo-bundle.json
-
-# If pq-recovery-host was built in a custom location / WSL native filesystem, pass --prover-bin
-node scripts/prove-recovery.mjs --random-demo --prover-bin /path/to/pq-recovery-host --out my-recovery-bundle.json
+( read -rsp 'Testnet seed (S...): ' SECRET && echo && printf '%s\n' "$SECRET" | node scripts/prove-recovery.mjs --seed - --out my-recovery-bundle.json )
 ```
 
-By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/pq-recovery-host` (converted to a WSL path automatically on Windows) and exits with build instructions if not found; pass `--prover-bin <path>` to override it. The CLI automatically refuses Mainnet passphrases and queries `https://horizon.stellar.org/accounts/<G>` (sending only the public `G...` address, never the seed/mnemonic) to block funded Mainnet accounts before invoking the prover. Pass `--allow-offline-check` only in a strictly offline environment with a known disposable Testnet seed.
+From a disposable Testnet SEP-5 mnemonic (`m/44'/148'/0'`):
+
+```bash
+( read -rsp 'Testnet mnemonic: ' SECRET && echo && printf '%s\n' "$SECRET" | node scripts/prove-recovery.mjs --mnemonic - --account-index 0 --out my-recovery-bundle.json )
+```
+
+Disposable random Testnet demo, custom `--pq-key-out` / `--prover-bin`, and post-recovery signing (no proving):
+
+```bash
+# Generate a fresh disposable random Testnet demo bundle (writes my-recovery-bundle.pq-key.json alongside)
+node scripts/prove-recovery.mjs --random-demo --out my-recovery-bundle.json
+
+# Custom key file path (missing parent directories are created automatically) or custom prover binary path
+node scripts/prove-recovery.mjs --random-demo --out my-recovery-bundle.json --pq-key-out keys/my.pq-key.json --prover-bin /path/to/pq-recovery-host
+
+# After registering the bundle on-chain, sign new post-recovery messages with the saved key (no proving)
+node scripts/sign-action.mjs --key my-recovery-bundle.pq-key.json --message "authorize-action-1" --out signed-action.json
+```
+
+- **Secret ML-DSA-44 key file (`--pq-key-out`):** Before STARK proving starts, `prove-recovery.mjs` writes the newly generated ML-DSA-44 key seed (`format: "dormouse-ml-dsa-44-key-v1"`) to `--pq-key-out` (default: `--out` with `.json` replaced by `.pq-key.json`) using exclusive create-new semantics (never overwrites an existing key) and Unix mode `0600`. On Windows drives mounted under `/mnt/c` in WSL2, `0600` permissions may not apply — move or store key files on an appropriately restricted filesystem. `*.pq-key.json` is listed in `.gitignore`, and the CLI warns if `--pq-key-out` uses a different suffix. Keep this file private and backed up: without it the recovered account cannot sign.
+- **Stdin vs. CLI arguments:** Passing `--seed S...` or `--mnemonic "..."` directly as arguments still works for scripting, but emits a warning because command-line arguments can be recorded in shell history; prefer `--seed -` or `--mnemonic -`.
+- **Post-recovery signing (`scripts/sign-action.mjs`):** Invokes `pq-recovery-host` in sign mode (no ZK proving), verifies `SHA-256(ml_dsa_pubkey)` against `ml_dsa_pubkey_hash_hex`, signs `--message` under `--context` (default `stellar-pq-action-v1`), self-verifies locally, and outputs public JSON only (`stellar_g_address`, `ed25519_pubkey_hex`, `message_hex`, `context_hex`, `signature_hex`).
+- **Prover path & Mainnet guard:** By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/pq-recovery-host` (converted to a WSL path automatically on Windows) and exits with build instructions if not found; pass `--prover-bin <path>` to override it. The CLI automatically refuses Mainnet passphrases and queries `https://horizon.stellar.org/accounts/<G>` (sending only the public `G...` address, never the seed/mnemonic) to block funded Mainnet accounts before invoking the prover. Pass `--allow-offline-check` only in a strictly offline environment with a known disposable Testnet seed.
 
 ---
 
@@ -244,7 +265,7 @@ By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/p
 - `contracts/ml-dsa-spike/` — Minimal Checkpoint 1d CAP-87 ML-DSA-44 contract (4 unit tests).
 - `zkvm/` — RISC Zero `v3.2.0` guest (`methods/guest`) and prover bundle host (`host`).
 - `client/src/errors.ts` — TypeScript error mapper translating all Soroban contract errors (`#1..#13`), verifier errors (`#0`), and CAP-87 host crypto traps into human-readable messages (8 unit tests).
-- `scripts/` — One-command prover CLI (`prove-recovery.mjs`), SEP-5 derivation (`sep5.mjs`), key-less on-chain claim verifier (`verify-claims.mjs`), Soroban TTL keep-alive (`extend-ttl.mjs`), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
+- `scripts/` — One-command prover CLI (`prove-recovery.mjs`), post-recovery signer CLI (`sign-action.mjs`), shared host/WSL runner (`host-runner.mjs`), SEP-5 derivation (`sep5.mjs`), key-less on-chain claim verifier (`verify-claims.mjs`), Soroban TTL keep-alive (`extend-ttl.mjs`), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
 - `web/` — Interactive Vite + React + TypeScript web demo (Theme B: Dark Cryptographic Vault) talking directly to live Stellar Testnet Soroban RPC, with self-hosted fonts, strict CSP headers, Judge bundles picker, and JSON proof record downloads.
 - `check.sh` — One-command runner for all offline verification test groups (1–5 by default, plus optional `--with-zkvm`).
 - `demo/testnet-demo-bundle.json` & `demo/judge-bundles/` — Pre-generated disposable Testnet official demo bundle (`nonce = 0`, simulate-only) and 5 single-use Judge bundles (`judge-1.json`–`judge-5.json`) for real Testnet submissions.

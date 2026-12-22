@@ -3,22 +3,21 @@
  * Dormouse (dormouse-pq) — One-command local prover CLI for Stellar PQ Dormant Account Recovery.
  *
  * Generates a public `recovery-bundle.json` (RISC Zero v3.2.0 Groth16 seed proof
- * + FIPS 204 ML-DSA-44 challenge signature) WITHOUT ever writing the raw Ed25519
- * seed or ML-DSA secret key to disk.
+ * + FIPS 204 ML-DSA-44 challenge signature) and saves the new secret ML-DSA-44
+ * key seed separately to `--pq-key-out` (default: `<out>.pq-key.json`, mode 0600 on Unix)
+ * before proving starts, without ever writing the raw Ed25519 seed to disk.
  *
- * Examples:
- *   node scripts/prove-recovery.mjs --seed S... --out my-bundle.json
- *   node scripts/prove-recovery.mjs --mnemonic "word1 ... word12" --account-index 0 --out my-bundle.json
- *   node scripts/prove-recovery.mjs --random-demo --out demo/testnet-demo-bundle.json
+ * Examples (bash on Linux/WSL2 — keeps secrets out of shell history):
+ *   ( read -rsp 'Testnet seed (S...): ' SECRET && echo && printf '%s\n' "$SECRET" | node scripts/prove-recovery.mjs --seed - --out my-bundle.json )
+ *   ( read -rsp 'Testnet mnemonic: ' SECRET && echo && printf '%s\n' "$SECRET" | node scripts/prove-recovery.mjs --mnemonic - --account-index 0 --out my-bundle.json )
+ *   node scripts/prove-recovery.mjs --random-demo --out my-bundle.json
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
-import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
 import { Keypair } from "@stellar/stellar-sdk";
 import { deriveSep5Keypair } from "./sep5.mjs";
+import { runHostBinary, toHostPath } from "./host-runner.mjs";
 
 export const DEFAULT_TESTNET_REGISTRY =
   "CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V";
@@ -32,6 +31,103 @@ export function assertSafeNetworkPassphrase(passphrase) {
       "REFUSED: Stellar Mainnet passphrase detected. This prototype is strictly for Testnet — NEVER use a real Mainnet seed."
     );
   }
+}
+
+export function resolvePqKeyOutPath(outPath, explicitPqKeyOut = null) {
+  if (explicitPqKeyOut) {
+    return path.resolve(explicitPqKeyOut);
+  }
+  const absOut = path.resolve(outPath);
+  if (/\.json$/i.test(absOut)) {
+    return absOut.replace(/\.json$/i, ".pq-key.json");
+  }
+  return `${absOut}.pq-key.json`;
+}
+
+export function warnIfPqKeyNotGitignored(
+  pqKeyOutPath,
+  { warn = (msg) => console.error(msg) } = {}
+) {
+  if (!/\.pq-key\.json$/i.test(path.basename(pqKeyOutPath))) {
+    warn(
+      `WARNING: '${path.basename(pqKeyOutPath)}' does not end with '.pq-key.json' and is NOT covered by .gitignore (*.pq-key.json). Do not commit this secret key file!`
+    );
+    return true;
+  }
+  return false;
+}
+
+export function assertPqKeyOutDoesNotExist(pqKeyOutPath) {
+  const abs = path.resolve(pqKeyOutPath);
+  if (fs.existsSync(abs)) {
+    throw new Error(
+      `REFUSED: PQ key file already exists at ${abs}. Refusing to overwrite an existing key; choose a new path via --pq-key-out.`
+    );
+  }
+  return abs;
+}
+
+export async function readSecretFromStdin(stream = process.stdin) {
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+  }
+  const value = Buffer.concat(chunks).toString("utf8").trim();
+  if (!value) {
+    throw new Error("Expected secret input on stdin (because '-' was passed), but stdin was empty.");
+  }
+  return value;
+}
+
+export async function resolveKeypairFromOpts(
+  opts,
+  { stdinStream = process.stdin, warn = (msg) => console.error(msg) } = {}
+) {
+  const modes = [
+    opts.seed !== null && opts.seed !== undefined,
+    opts.mnemonic !== null && opts.mnemonic !== undefined,
+    Boolean(opts.randomDemo),
+  ].filter(Boolean).length;
+  if (modes !== 1) {
+    throw new Error('Specify exactly one of: --seed <S...|->, --mnemonic "<words>|-" , or --random-demo');
+  }
+
+  if (opts.randomDemo) {
+    return {
+      keypair: Keypair.random(),
+      sourceKind: "disposable-random-testnet-seed",
+    };
+  }
+
+  if (opts.seed !== null && opts.seed !== undefined) {
+    let seedValue;
+    if (opts.seed === "-") {
+      seedValue = await readSecretFromStdin(stdinStream);
+    } else {
+      warn(
+        "WARNING: Passing --seed as a CLI argument may record it in shell history. Prefer '--seed -' to read from stdin."
+      );
+      seedValue = opts.seed.trim();
+    }
+    return {
+      keypair: Keypair.fromSecret(seedValue),
+      sourceKind: "raw-ed25519-seed",
+    };
+  }
+
+  let mnemonicValue;
+  if (opts.mnemonic === "-") {
+    mnemonicValue = await readSecretFromStdin(stdinStream);
+  } else {
+    warn(
+      "WARNING: Passing --mnemonic as a CLI argument may record it in shell history. Prefer '--mnemonic -' to read from stdin."
+    );
+    mnemonicValue = opts.mnemonic;
+  }
+  return {
+    keypair: deriveSep5Keypair(mnemonicValue, opts.accountIndex),
+    sourceKind: `sep5-mnemonic-m/44'/148'/${opts.accountIndex}'`,
+  };
 }
 
 /**
@@ -82,7 +178,7 @@ export async function assertNotMainnetAccount(
   return { checked: true, existsOnMainnet: false };
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     seed: null,
     mnemonic: null,
@@ -92,6 +188,7 @@ function parseArgs(argv) {
     networkPassphrase: TESTNET_PASSPHRASE,
     nonce: "0",
     out: "recovery-bundle.json",
+    pqKeyOut: null,
     wslDistro: "Ubuntu",
     allowOfflineCheck: false,
     proverBin: null,
@@ -107,6 +204,7 @@ function parseArgs(argv) {
     else if (a === "--network-passphrase") opts.networkPassphrase = argv[++i];
     else if (a === "--nonce") opts.nonce = String(argv[++i]);
     else if (a === "--out") opts.out = argv[++i];
+    else if (a === "--pq-key-out") opts.pqKeyOut = argv[++i];
     else if (a === "--wsl-distro") opts.wslDistro = argv[++i];
     else if (a === "--prover-bin") opts.proverBin = argv[++i];
     else if (a === "--allow-offline-check") opts.allowOfflineCheck = true;
@@ -114,13 +212,14 @@ function parseArgs(argv) {
       console.log(`Usage: node scripts/prove-recovery.mjs [options]
 
 Options:
-  --seed <S...>                Stellar Testnet Ed25519 secret seed (mutually exclusive with --mnemonic/--random-demo)
-  --mnemonic "<words>"         BIP-39 mnemonic (derives SEP-5 m/44'/148'/x' seed locally off-guest)
+  --seed <S...|->              Stellar Testnet Ed25519 secret seed, or '-' to read from stdin
+  --mnemonic "<words>|-"       BIP-39 mnemonic (derives SEP-5 m/44'/148'/x' locally), or '-' to read from stdin
   --account-index <n>          SEP-5 account index (default: 0)
   --random-demo                Generate a fresh disposable Testnet keypair and tag bundle as demo_only
   --registry <C...>            Soroban RecoveryRegistry address (default: ${DEFAULT_TESTNET_REGISTRY})
   --nonce <n>                  Target account nonce (default: 0)
-  --out <path>                 Output JSON bundle path (default: recovery-bundle.json)
+  --out <path>                 Output public JSON bundle path (default: recovery-bundle.json)
+  --pq-key-out <path>          Output path for the secret ML-DSA-44 key file (default: --out with .json -> .pq-key.json; refuses to overwrite)
   --prover-bin <path>          Path to built pq-recovery-host binary (default: <repo>/zkvm/target/release/pq-recovery-host)
   --wsl-distro <name>          WSL2 distro name on Windows (default: Ubuntu)
   --allow-offline-check        Allow running if Mainnet Horizon safety check cannot connect
@@ -131,13 +230,6 @@ Options:
     }
   }
   return opts;
-}
-
-function toWslPath(winPath) {
-  const abs = path.resolve(winPath);
-  const match = abs.match(/^([A-Za-z]):\\(.*)$/);
-  if (!match) return abs.replace(/\\/g, "/");
-  return `/mnt/${match[1].toLowerCase()}/${match[2].replace(/\\/g, "/")}`;
 }
 
 async function main() {
@@ -151,27 +243,14 @@ async function main() {
 
   assertSafeNetworkPassphrase(opts.networkPassphrase);
 
-  const modes = [Boolean(opts.seed), Boolean(opts.mnemonic), opts.randomDemo].filter(Boolean).length;
-  if (modes !== 1) {
-    throw new Error("Specify exactly one of: --seed <S...>, --mnemonic \"...\", or --random-demo");
-  }
-
-  let keypair;
-  let sourceKind;
-  if (opts.randomDemo) {
-    keypair = Keypair.random();
-    sourceKind = "disposable-random-testnet-seed";
-  } else if (opts.seed) {
-    keypair = Keypair.fromSecret(opts.seed.trim());
-    sourceKind = "raw-ed25519-seed";
-  } else {
-    keypair = deriveSep5Keypair(opts.mnemonic, opts.accountIndex);
-    sourceKind = `sep5-mnemonic-m/44'/148'/${opts.accountIndex}'`;
-  }
+  const pqKeyOutAbs = assertPqKeyOutDoesNotExist(resolvePqKeyOutPath(opts.out, opts.pqKeyOut));
+  warnIfPqKeyNotGitignored(pqKeyOutAbs);
+  const { keypair, sourceKind } = await resolveKeypairFromOpts(opts);
 
   const gAddress = keypair.publicKey();
   console.error(`Target dormant account: ${gAddress} (source: ${sourceKind})`);
   console.error(`Target registry:        ${opts.registry} (nonce=${opts.nonce})`);
+  console.error(`Secret PQ key output:   ${pqKeyOutAbs}`);
 
   // Mainnet Horizon existence & balance safety guard
   const guard = await assertNotMainnetAccount(gAddress, {
@@ -183,6 +262,7 @@ async function main() {
 
   const outAbs = path.resolve(opts.out);
   fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+  fs.mkdirSync(path.dirname(pqKeyOutAbs), { recursive: true });
 
   const envVars = {
     STELLAR_TEST_SECRET: keypair.secret(),
@@ -190,78 +270,20 @@ async function main() {
     STELLAR_REGISTRY_ADDRESS: opts.registry,
     STELLAR_NETWORK_PASSPHRASE: opts.networkPassphrase,
     STELLAR_NONCE: opts.nonce,
-    OUTPUT_BUNDLE_PATH: os.platform() === "win32" ? toWslPath(outAbs) : outAbs,
+    OUTPUT_BUNDLE_PATH: toHostPath(outAbs),
+    PQ_KEY_OUT_PATH: toHostPath(pqKeyOutAbs),
   };
-
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const defaultProverHostPath = path.join(
-    repoRoot,
-    "zkvm",
-    "target",
-    "release",
-    "pq-recovery-host"
-  );
+  if (process.env.ML_DSA_KEYGEN_SEED_HEX) {
+    envVars.ML_DSA_KEYGEN_SEED_HEX = process.env.ML_DSA_KEYGEN_SEED_HEX;
+  }
 
   console.error("Starting local RISC Zero v3.2.0 STARK + Groth16 prover...");
 
-  let proc;
-  if (os.platform() === "win32") {
-    // Pass secrets via env inside WSL2 without echoing them on command line args
-    const wslEnvList = Object.keys(envVars).join(":");
-    let proverWslPath;
-    if (opts.proverBin) {
-      proverWslPath = /^[A-Za-z]:[\\/]/.test(opts.proverBin)
-        ? toWslPath(opts.proverBin)
-        : opts.proverBin;
-    } else {
-      if (!fs.existsSync(defaultProverHostPath)) {
-        throw new Error(
-          `Built prover binary not found at ${defaultProverHostPath}.\n` +
-            `Build it inside WSL2 with:\n` +
-            `  cargo build --release --manifest-path zkvm/Cargo.toml\n` +
-            `Or pass a custom WSL/Linux binary path with --prover-bin <path>.`
-        );
-      }
-      proverWslPath = toWslPath(defaultProverHostPath);
-    }
-    const escapedProver = `'${proverWslPath.replace(/'/g, `'\\''`)}'`;
-    proc = spawnSync(
-      "wsl",
-      [
-        "-d",
-        opts.wslDistro,
-        "--",
-        "bash",
-        "-lc",
-        `export PATH="$HOME/.cargo/bin:$HOME/.risc0/bin:$PATH"; ` +
-          `if [ ! -x ${escapedProver} ]; then ` +
-          `echo "ERROR: Prover binary not found or not executable at ${proverWslPath}. Build it with 'cargo build --release --manifest-path zkvm/Cargo.toml' or pass --prover-bin <path>." >&2; exit 1; fi; ` +
-          `exec ${escapedProver}`,
-      ],
-      {
-        stdio: "inherit",
-        env: {
-          ...process.env,
-          ...envVars,
-          WSLENV: process.env.WSLENV ? `${process.env.WSLENV}:${wslEnvList}` : wslEnvList,
-        },
-      }
-    );
-  } else {
-    const proverBin = opts.proverBin ? path.resolve(opts.proverBin) : defaultProverHostPath;
-    if (!fs.existsSync(proverBin)) {
-      throw new Error(
-        `Built prover binary not found at ${proverBin}.\n` +
-          `Build it with:\n` +
-          `  cargo build --release --manifest-path zkvm/Cargo.toml\n` +
-          `Or pass a custom binary path with --prover-bin <path>.`
-      );
-    }
-    proc = spawnSync(proverBin, [], {
-      stdio: "inherit",
-      env: { ...process.env, ...envVars },
-    });
-  }
+  const proc = runHostBinary({
+    envVars,
+    proverBin: opts.proverBin,
+    wslDistro: opts.wslDistro,
+  });
 
   if (proc.status !== 0) {
     throw new Error(`Prover exited with code ${proc.status}`);
@@ -280,9 +302,15 @@ async function main() {
   };
   fs.writeFileSync(outAbs, JSON.stringify(enriched, null, 2) + "\n");
   console.error(`SUCCESS: Public recovery bundle written to ${outAbs}`);
+  console.error(`SECRET ML-DSA-44 KEY FILE: ${pqKeyOutAbs}`);
+  console.error("Keep this file safe and private — without this file the recovered account cannot sign.");
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, "/")}` || process.argv[1]?.endsWith("prove-recovery.mjs")) {
+if (
+  process.argv[1] &&
+  (import.meta.url === `file:///${process.argv[1].replace(/\\/g, "/")}` ||
+    process.argv[1].endsWith("prove-recovery.mjs"))
+) {
   main().catch((err) => {
     console.error(`\nERROR: ${err.message}`);
     process.exit(1);

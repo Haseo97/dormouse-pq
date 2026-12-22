@@ -4,6 +4,7 @@ node_modules/
 web/dist/
 test_snapshots/
 .env
+*.pq-key.json
 *.wasm
 proof.txt
 !docs/
