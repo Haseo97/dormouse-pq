@@ -1332,7 +1332,7 @@ export default function App() {
         {/* SECTION 4: RECORDED ON-CHAIN EVIDENCE */}
         <section id="recorded-transactions">
           <div className="section-head mono">
-            04 · Recorded Stellar Testnet Transactions (Permanent On-Chain Proof)
+            04 · Recorded Stellar Testnet Transactions (On-Chain Proof)
           </div>
           <div className="grid-2">
             {RECORDED_TESTNET_TXS.map((tx) => (

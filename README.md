@@ -6,6 +6,10 @@
 > **Live Web Demo (Stellar Testnet):** https://dormouse-pq.vercel.app  
 > *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see [Security & Honesty Limitations](#security--honesty-limitations) below).
 
+**In plain words:** if you still have the secret key or recovery phrase of an old Stellar account, Dormouse lets you prove it without revealing it, and records a new quantum-resistant key for that account (Testnet prototype).
+
+**Demo video (2:44):** https://x.com/alberngdri/status/2133493208009392283 (recorded Dec 17, before Recovery Pin and ML-DSA key saving were added; the 7 attack checks are live Testnet simulations)
+
 ## For Judges: Verify in 60 Seconds
 
 - **Live Web Demo (no Docker, no wallet):** https://dormouse-pq.vercel.app
@@ -33,6 +37,9 @@ In the Stellar Development Foundation's [Introducing the Quantum Preparedness Pl
 
 ### Adoption Path Across Stage 2 and Stage 3
 - **Stage 1 (Live today — Protocol 30 / CAP-87):** Dormouse proves end-to-end feasibility on Soroban today using native `ml_dsa_44_verify` and records `G -> ML-DSA-44` bindings in `RecoveryRegistryContract`.
+
+  **Why bind before Stage 2?** A binding is an early on-chain attestation: `bound_at_ledger` records when it was made, so later systems can choose to trust only bindings made before a cutoff date, ahead of any practical quantum attack on Ed25519 or Groth16. Any Soroban contract can already read it with `get_binding_by_g`, so opt-in pre-registration, claim or vault contracts could use it before native PQ signers exist. No such integration exists yet, this is Testnet only, and Registry v2 still allows re-binding (see Recovery Pin Overlay).
+
 - **Stage 2 (Targeted Q1 2027 — native PQ signers for classic accounts):** Once Stellar Core enables attaching ML-DSA signers directly to classic `G...` accounts, the exact same **196-byte canonical journal layout** (`version | ed25519_pubkey | stellar_g_address | pq_pubkey_hash | network_id | target_id | nonce`) and **ML-DSA proof-of-possession check** can back a protocol operation or host-assisted recovery path that adds the bound PQ signer directly onto the classic account (replacing registry storage with native signer rotation).
 - **Stage 3 (Ed25519 deprecation / freeze):** When legacy Ed25519 transaction authorization is retired, the outer BN254 Groth16 verifier is the **only** component that needs to be swapped for a **native post-quantum ZK verifier** (e.g., STARK/FRI host verification in Stellar Core / Soroban); the SHA-512 seed-preimage statement, canonical journal binding, and CAP-87 ML-DSA proof-of-possession remain unchanged.
 
@@ -158,6 +165,7 @@ This contract uses a **monotonic per-account `nonce` (`0 -> 1 -> ...`)** without
 | Requirement / Metric | Measured Value |
 |---|---|
 | **OS for proving** | Linux x86_64 or Windows + **WSL2 Ubuntu** (`rzup` ships prebuilt RISC Zero toolchains only for Linux x86_64 and macOS arm64; Groth16 wrap requires x86_64 Docker) |
+| **Benchmark machine** | AMD Ryzen 5 6600H, 12 threads, no discrete GPU (CPU proving), WSL2 12 GB |
 | **Container runtime** | Docker Engine (`docker.io` in WSL2 avoids ~2–3 GB Docker Desktop overhead) running `risczero/risc0-groth16-prover:v2026-12-01.1` |
 | **RAM** | **16 GB host RAM** (WSL2 `.wslconfig`: `memory=12GB`, `swap=16GB`); measured peak: **`9.18 GiB`** host RSS, **`9.80 GiB`** WSL2 system-wide peak incl. Docker (**`0 MB`** swap used) |
 | **STARK proving (12-thread CPU)** | **`251.9 s` – `326.7 s`** (`1,091,291` user cycles, `1,310,720` total cycles, 2 segments, `222,668 B` seal) |
@@ -187,6 +195,8 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 | **Live CAP-87 ML-DSA-44 spike (`CBMOJOFY...R3H4YVVJ`)** | TX: `9dee8081bd9b5f43063a37bf543aa384cbc867cd9cf5f40314f6ea7d8edc2614` (Ledger `6291979`) | `SUCCESS` (`true`) — `2,057,268` CPU insns, `10,523` stroops |
 
 **Testnet TTL keep-alive:** Stellar Testnet defaults new persistent entries to ~7 days (`minPersistentTtl = 120,960` ledgers). All 6 active entries (Verifier instance + WASM, Registry v2 instance + WASM, and `GDAYWOPT...` Binding + Nonce) are kept alive in one `ExtendFootprintTTL` transaction via `cd scripts && npm run extend-ttl -- --source <identity>` (latest extension TX [`07e5eeee...`](https://stellar.expert/explorer/testnet/tx/07e5eeeea7e995d711524ae32d53c613a300bfa72346aa2607140c3ef0e48c73), Ledger `6318281`), and `cd scripts && npm run ttl:check` prints remaining TTLs read-only.
+
+Stellar Testnet is reset periodically. If a reset happens during judging, explorer links and live simulations stop working until the contracts are redeployed at the same addresses.
 
 **Key-less claim verification:** Anyone can verify the contracts, WASM hashes, Registry v2 config, recorded transactions, nonces, and TTLs without any wallet or key by running `cd scripts && npm ci && npm run verify`.
 
