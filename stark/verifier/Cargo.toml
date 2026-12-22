@@ -5,7 +5,7 @@ edition = "2024"
 description = "Dormouse Stage 3 prototype Soroban verifier: S-two Circle STARK (k96, 256 rows, blinded) + Ed25519 scalar check"
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [features]
 default = []
