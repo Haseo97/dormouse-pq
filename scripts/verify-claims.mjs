@@ -253,7 +253,7 @@ async function main() {
     report("FAIL", "Official demo bundle nonce check", err.message);
   }
 
-  // 6. TTL remaining for all 6 entries; WARN if < 2 days, FAIL if missing
+  // 6. TTL remaining for all 11 entries; WARN if < 2 days, FAIL if missing
   try {
     const ttl = await inspectTtlEntries(server);
     for (const row of ttl.rows) {
