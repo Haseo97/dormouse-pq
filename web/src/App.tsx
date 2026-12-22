@@ -493,8 +493,10 @@ export default function App() {
     downloadProofRecordJson(record, `dormouse-verify-sig-${shortAddr}.json`);
   }
 
-  const cliSeedCmd = `node scripts/prove-recovery.mjs --seed S... --out my-bundle.json`;
-  const cliMnemonicCmd = `node scripts/prove-recovery.mjs --mnemonic "word1 ... word12" --account-index 0 --out my-bundle.json`;
+  const cliSeedCmd =
+    "( read -rsp 'Testnet seed (S...): ' SECRET && echo && printf '%s\\n' \"$SECRET\" | node scripts/prove-recovery.mjs --seed - --out my-bundle.json )";
+  const cliMnemonicCmd =
+    "( read -rsp 'Testnet mnemonic: ' SECRET && echo && printf '%s\\n' \"$SECRET\" | node scripts/prove-recovery.mjs --mnemonic - --account-index 0 --out my-bundle.json )";
 
   return (
     <div>
@@ -1384,13 +1386,13 @@ export default function App() {
             </div>
             <pre>
               <span className="t-dim">
-                # 1. From a disposable Testnet Ed25519 secret seed (S...)
+                # 1. Bash (Linux/WSL2) — from a disposable Testnet Ed25519 secret seed (reads silently, stays out of shell history)
               </span>
               {"\n"}
               <span className="t-prompt">$</span> {cliSeedCmd}
               {"\n\n"}
               <span className="t-dim">
-                # 2. From a disposable Testnet SEP-5 mnemonic (BIP-39 + SLIP-10 m/44&apos;/148&apos;/0&apos; derived off-guest)
+                # 2. Bash (Linux/WSL2) — from a disposable Testnet SEP-5 mnemonic (BIP-39 + SLIP-10 m/44&apos;/148&apos;/0&apos; derived off-guest)
               </span>
               {"\n"}
               <span className="t-prompt">$</span> {cliMnemonicCmd}
@@ -1416,10 +1418,12 @@ export default function App() {
               </button>
             </div>
             <div className="term-foot">
-              <strong>TESTNET ONLY — NEVER USE A REAL MAINNET SEED OR MNEMONIC.</strong> Proving
-              runs locally (STARK ~252–327s + Groth16 Docker wrap ~87–94s). The CLI sends only the
-              derived public <code>G...</code> address to public Horizon to refuse active Mainnet
-              accounts (pass <code>--allow-offline-check</code> for air-gapped Testnet runs).
+              <strong>TESTNET ONLY — NEVER USE A REAL MAINNET SEED OR MNEMONIC.</strong> Keep{" "}
+              <code>my-bundle.pq-key.json</code> private and backed up: it is the only key that can
+              sign after recovery. Proving runs locally (STARK ~252–327s + Groth16 Docker wrap
+              ~87–94s). The CLI sends only the derived public <code>G...</code> address to public
+              Horizon to refuse active Mainnet accounts (pass <code>--allow-offline-check</code> for
+              air-gapped Testnet runs).
             </div>
           </div>
         </section>

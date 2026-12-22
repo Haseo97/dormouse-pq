@@ -119,6 +119,9 @@ These are adoption paths for a future audited, production version; the current p
   1. Registry v2 itself still allows re-binding; protection applies only to apps that verify through the pin contract.
   2. It cannot stop an attacker who makes the **first** binding before the owner (e.g. a quantum forger after Q-Day). That still needs a post-quantum ZK verifier.
   3. The `Rebound` path is unit-tested; the live Testnet pin covers `Pinned`.
+  4. If Registry v2 is re-bound after pinning (leaked seed or forged proof), the pin blocks the new key, but the original key is refused too: status becomes `Rebound` permanently, because the pin requires the original nonce-0 record. For apps that verify through it, a pin on the owner's own binding prevents later takeover, not lockout.
+  5. `pin` is permissionless: anyone can pin an account's first binding without the owner's consent. After that, an owner who loses the ML-DSA key cannot switch to a new one in apps that verify through the pin.
+  6. The recorded account `GDAYWOPT...` was bound before the CLI saved keys, so only its recorded sample signature can be verified.
 
 ---
 
@@ -244,7 +247,7 @@ Disposable random Testnet demo, custom `--pq-key-out` / `--prover-bin`, and post
 node scripts/prove-recovery.mjs --random-demo --out my-recovery-bundle.json
 
 # Custom key file path (missing parent directories are created automatically) or custom prover binary path
-node scripts/prove-recovery.mjs --random-demo --out my-recovery-bundle.json --pq-key-out keys/my.pq-key.json --prover-bin /path/to/pq-recovery-host
+node scripts/prove-recovery.mjs --random-demo --out my-second-bundle.json --pq-key-out keys/my-second.pq-key.json --prover-bin /path/to/pq-recovery-host
 
 # After registering the bundle on-chain, sign new post-recovery messages with the saved key (no proving)
 node scripts/sign-action.mjs --key my-recovery-bundle.pq-key.json --message "authorize-action-1" --out signed-action.json
