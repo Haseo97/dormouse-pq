@@ -7,6 +7,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { deriveSep5Keypair } from "./sep5.mjs";
+import { buildTtlLedgerKeys } from "./extend-ttl.mjs";
 import {
   assertNotMainnetAccount,
   assertPqKeyOutDoesNotExist,
@@ -282,4 +283,17 @@ test("pinned zkvm/artifacts/pq-recovery-guest.bin has expected size and SHA-256"
     "8592b2b07c0a2702581d79f4f6bdf585cb982c2752d0d1dcea4bb6567904749f",
     "pq-recovery-guest.bin SHA-256 must match pinned guest artifact"
   );
+});
+
+test("buildTtlLedgerKeys produces identical base64 XDR for all 11 entries as SDK 14.6.1", () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const fixturePath = path.resolve(__dirname, "./fixtures/ttl-ledger-keys-sdk14.json");
+  const expectedKeys = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  const actualKeys = buildTtlLedgerKeys().map((entry) => ({
+    name: entry.name,
+    xdr_base64: entry.key.toXdr("base64"),
+  }));
+
+  assert.equal(actualKeys.length, 11);
+  assert.deepEqual(actualKeys, expectedKeys);
 });

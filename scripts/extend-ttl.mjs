@@ -59,7 +59,7 @@ export function buildTtlLedgerKeys() {
         new xdr.LedgerKeyContractData({
           contract: verifierScAddr,
           key: xdr.ScVal.scvLedgerKeyContractInstance(),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -77,7 +77,7 @@ export function buildTtlLedgerKeys() {
         new xdr.LedgerKeyContractData({
           contract: registryScAddr,
           key: xdr.ScVal.scvLedgerKeyContractInstance(),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -98,7 +98,7 @@ export function buildTtlLedgerKeys() {
             xdr.ScVal.scvSymbol("Binding"),
             xdr.ScVal.scvBytes(recordedPubkeyBytes),
           ]),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -111,7 +111,7 @@ export function buildTtlLedgerKeys() {
             xdr.ScVal.scvSymbol("Nonce"),
             xdr.ScVal.scvBytes(recordedPubkeyBytes),
           ]),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -121,7 +121,7 @@ export function buildTtlLedgerKeys() {
         new xdr.LedgerKeyContractData({
           contract: recoveryPinScAddr,
           key: xdr.ScVal.scvLedgerKeyContractInstance(),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -142,7 +142,7 @@ export function buildTtlLedgerKeys() {
             xdr.ScVal.scvSymbol("Pin"),
             xdr.ScVal.scvBytes(recordedPubkeyBytes),
           ]),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -155,7 +155,7 @@ export function buildTtlLedgerKeys() {
             xdr.ScVal.scvSymbol("Binding"),
             xdr.ScVal.scvBytes(gclPubkeyBytes),
           ]),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -168,7 +168,7 @@ export function buildTtlLedgerKeys() {
             xdr.ScVal.scvSymbol("Nonce"),
             xdr.ScVal.scvBytes(gclPubkeyBytes),
           ]),
-          durability: xdr.ContractDataDurability.persistent(),
+          durability: xdr.ContractDataDurability.persistent,
         })
       ),
     },
@@ -179,15 +179,19 @@ export async function readArchivalSettings(server) {
   try {
     const cfgKey = xdr.LedgerKey.configSetting(
       new xdr.LedgerKeyConfigSetting({
-        configSettingId: xdr.ConfigSettingId.configSettingStateArchival(),
+        configSettingId: xdr.ConfigSettingId.configSettingStateArchival,
       })
     );
     const res = await server.getLedgerEntries(cfgKey);
     const entry = res.entries?.[0];
     if (!entry) return null;
-    const settings = entry.val.configSetting().stateArchivalSettings();
-    const maxEntryTtl = Number(settings.maxEntryTtl());
-    const minPersistentTtl = Number(settings.minPersistentTtl());
+    const cfgEntry = xdr.expectUnionVariant(entry.val, "configSetting").configSetting;
+    const settings = xdr.expectUnionVariant(
+      cfgEntry,
+      "configSettingStateArchival"
+    ).stateArchivalSettings;
+    const maxEntryTtl = Number(settings.maxEntryTtl);
+    const minPersistentTtl = Number(settings.minPersistentTtl);
     return {
       maxEntryTtl:
         Number.isFinite(maxEntryTtl) && maxEntryTtl > SAFETY_MARGIN_LEDGERS
@@ -206,12 +210,12 @@ export async function inspectTtlEntries(server) {
   const latestLedger = Number(res.latestLedger);
   const byKeyB64 = new Map();
   for (const e of res.entries ?? []) {
-    byKeyB64.set(e.key.toXDR("base64"), e);
+    byKeyB64.set(e.key.toXdr("base64"), e);
   }
 
   const nowMs = Date.now();
   const rows = specs.map((spec) => {
-    const found = byKeyB64.get(spec.key.toXDR("base64"));
+    const found = byKeyB64.get(spec.key.toXdr("base64"));
     if (!found || found.liveUntilLedgerSeq === undefined) {
       return {
         name: spec.name,
@@ -460,10 +464,10 @@ export async function extendTtlBatchList(
 
     const sent = await server.sendTransaction(assembled);
     if (sent.status === "ERROR") {
-      const code = sent.errorResult?.result?.()?.switch?.()?.name;
+      const code = sent.errorResult?.result?.type;
       throw new Error(
         `sendTransaction ERROR (${code || "unknown"}): ${
-          sent.errorResult?.toXDR("base64") || JSON.stringify(sent)
+          sent.errorResult?.toXdr("base64") || JSON.stringify(sent)
         }`
       );
     }
@@ -478,7 +482,7 @@ export async function extendTtlBatchList(
       throw new Error(`Transaction ${sent.hash} did not succeed: status=${finalRes.status}`);
     }
 
-    const feeCharged = finalRes.resultXdr ? finalRes.resultXdr.feeCharged().toString() : "unknown";
+    const feeCharged = finalRes.resultXdr ? finalRes.resultXdr.feeCharged.toString() : "unknown";
     console.log(`  SUCCESS!`);
     console.log(`  TX_HASH:  ${sent.hash}`);
     console.log(`  EXPLORER: ${EXPLORER_TX_BASE}${sent.hash}`);

@@ -1,0 +1,46 @@
+[
+  {
+    "name": "Verifier instance",
+    "xdr_base64": "AAAABgAAAAEJ/gq94UAF9PAm0N3ZfBST/ippWO+WQA5gbMyHb4SVsQAAABQAAAAB"
+  },
+  {
+    "name": "Verifier WASM code",
+    "xdr_base64": "AAAAB8kGZ77HHlir0DAwavYPIXkIXH1Mun2WiQ3g4gO5scWo"
+  },
+  {
+    "name": "Registry v2 instance",
+    "xdr_base64": "AAAABgAAAAGb8kItI01+jGDmE88FOMEzsRm08TftyOwp+Ukh7AVBjQAAABQAAAAB"
+  },
+  {
+    "name": "Registry v2 WASM code",
+    "xdr_base64": "AAAAB+MYS4kgdd+ZEBxQW766H43ADi/VtZF2IgQhuc78SupB"
+  },
+  {
+    "name": "Recorded Binding (GDAYWOPT...)",
+    "xdr_base64": "AAAABgAAAAGb8kItI01+jGDmE88FOMEzsRm08TftyOwp+Ukh7AVBjQAAABAAAAABAAAAAgAAAA8AAAAHQmluZGluZwAAAAANAAAAIMGLOfN8LBiEbwvV2bvI1dibpmybZ0j0QfSFUT1OVvLkAAAAAQ=="
+  },
+  {
+    "name": "Recorded Nonce (GDAYWOPT...)",
+    "xdr_base64": "AAAABgAAAAGb8kItI01+jGDmE88FOMEzsRm08TftyOwp+Ukh7AVBjQAAABAAAAABAAAAAgAAAA8AAAAFTm9uY2UAAAAAAAANAAAAIMGLOfN8LBiEbwvV2bvI1dibpmybZ0j0QfSFUT1OVvLkAAAAAQ=="
+  },
+  {
+    "name": "Recovery Pin instance",
+    "xdr_base64": "AAAABgAAAAGurTVJ2oEJEDlSMtUqdtDUWJdWE424hyKcx6kng3O7OwAAABQAAAAB"
+  },
+  {
+    "name": "Recovery Pin WASM code",
+    "xdr_base64": "AAAAB9El+61q13nD9frcAXJrIME9gUDxMcwJ1LVNcKz6jRpj"
+  },
+  {
+    "name": "Pin record (GDAYWOPT...)",
+    "xdr_base64": "AAAABgAAAAGurTVJ2oEJEDlSMtUqdtDUWJdWE424hyKcx6kng3O7OwAAABAAAAABAAAAAgAAAA8AAAADUGluAAAAAA0AAAAgwYs583wsGIRvC9XZu8jV2JumbJtnSPRB9IVRPU5W8uQAAAAB"
+  },
+  {
+    "name": "Recorded Binding (GCL44XS7...)",
+    "xdr_base64": "AAAABgAAAAGb8kItI01+jGDmE88FOMEzsRm08TftyOwp+Ukh7AVBjQAAABAAAAABAAAAAgAAAA8AAAAHQmluZGluZwAAAAANAAAAIJfOXl+GxBzytSVZxVhxBnkIzhg2SoxTuluet9DPU5O+AAAAAQ=="
+  },
+  {
+    "name": "Recorded Nonce (GCL44XS7...)",
+    "xdr_base64": "AAAABgAAAAGb8kItI01+jGDmE88FOMEzsRm08TftyOwp+Ukh7AVBjQAAABAAAAABAAAAAgAAAA8AAAAFTm9uY2UAAAAAAAANAAAAIJfOXl+GxBzytSVZxVhxBnkIzhg2SoxTuluet9DPU5O+AAAAAQ=="
+  }
+]

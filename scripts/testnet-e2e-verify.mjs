@@ -70,18 +70,19 @@ async function inspectTx(hash) {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: { hash } }),
   });
   const d = await res.json();
-  const env = xdr.TransactionEnvelope.fromXDR(d.result.envelopeXdr, "base64");
-  const txRes = xdr.TransactionResult.fromXDR(d.result.resultXdr, "base64");
-  const soroban = env.v1().tx().ext().sorobanData();
-  const r = soroban.resources();
+  const env = xdr.TransactionEnvelope.fromXdr(d.result.envelopeXdr, "base64");
+  const txRes = xdr.TransactionResult.fromXdr(d.result.resultXdr, "base64");
+  const txV1 = xdr.expectUnionVariant(env, "envelopeTypeTx").v1.tx;
+  const soroban = xdr.expectUnionVariant(txV1.ext, "sorobanData").sorobanData;
+  const r = soroban.resources;
   return {
     status: d.result.status,
     ledger: d.result.ledger,
-    feeChargedStroops: txRes.feeCharged().toString(),
-    instructions: r.instructions(),
-    diskReadBytes: r.diskReadBytes(),
-    writeBytes: r.writeBytes(),
-    resourceFee: soroban.resourceFee().toString(),
+    feeChargedStroops: txRes.feeCharged.toString(),
+    instructions: r.instructions,
+    diskReadBytes: r.diskReadBytes,
+    writeBytes: r.writeBytes,
+    resourceFee: soroban.resourceFee.toString(),
   };
 }
 

@@ -78,7 +78,7 @@ async function checkContractAndWasm(server, label, contractId, expectedWasmHash)
     new xdr.LedgerKeyContractData({
       contract: Address.fromString(contractId).toScAddress(),
       key: xdr.ScVal.scvLedgerKeyContractInstance(),
-      durability: xdr.ContractDataDurability.persistent(),
+      durability: xdr.ContractDataDurability.persistent,
     })
   );
   const codeKey = xdr.LedgerKey.contractCode(
@@ -88,18 +88,20 @@ async function checkContractAndWasm(server, label, contractId, expectedWasmHash)
   );
 
   const res = await server.getLedgerEntries(instanceKey, codeKey);
-  const byKey = new Map((res.entries ?? []).map((e) => [e.key.toXDR("base64"), e]));
+  const byKey = new Map((res.entries ?? []).map((e) => [e.key.toXdr("base64"), e]));
 
-  const instEntry = byKey.get(instanceKey.toXDR("base64"));
-  const codeEntry = byKey.get(codeKey.toXDR("base64"));
+  const instEntry = byKey.get(instanceKey.toXdr("base64"));
+  const codeEntry = byKey.get(codeKey.toXdr("base64"));
 
   if (!instEntry) {
     report("FAIL", `${label} contract instance`, `missing on Testnet (${contractId})`);
     return;
   }
 
-  const exec = instEntry.val.contractData().val().instance().executable();
-  const actualWasmHash = Buffer.from(exec.wasmHash()).toString("hex");
+  const contractData = xdr.expectUnionVariant(instEntry.val, "contractData").contractData;
+  const instance = xdr.expectUnionVariant(contractData.val, "scvContractInstance").instance;
+  const exec = xdr.expectUnionVariant(instance.executable, "contractExecutableWasm");
+  const actualWasmHash = Buffer.from(exec.wasmHash.toBytes()).toString("hex");
   if (actualWasmHash !== expectedWasmHash) {
     report(
       "FAIL",

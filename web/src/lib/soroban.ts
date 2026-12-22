@@ -17,6 +17,13 @@ import {
   TESTNET_FRIENDBOT_URL,
   TESTNET_RPC_URL,
 } from "../data/recordedEvidence";
+import {
+  TESTNET_TX_CPU_LIMIT,
+  formatStroopsToXlm,
+  parseSimSuccess,
+} from "./simParser.ts";
+
+export { TESTNET_TX_CPU_LIMIT, formatStroopsToXlm, parseSimSuccess };
 
 export interface RecoveryBundle {
   demo_only?: boolean;
@@ -92,8 +99,6 @@ export type AttackId =
   | "corrupt_ml_dsa_sig"
   | "tampered_seal";
 
-export const TESTNET_TX_CPU_LIMIT = 400_000_000;
-
 const server = new rpc.Server(TESTNET_RPC_URL);
 // Standard dummy public key used strictly for read-only Soroban RPC simulateTransaction calls
 const SIM_SOURCE_KEY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
@@ -127,10 +132,6 @@ export function shortMiddle(str: string, head = 8, tail = 8): string {
   return `${str.slice(0, head)}...${str.slice(-tail)}`;
 }
 
-export function formatStroopsToXlm(stroops: number): string {
-  return `${(stroops / 1e7).toFixed(5)} XLM`;
-}
-
 function buildContractTx(
   sourcePublicKey: string,
   sequence: string,
@@ -150,10 +151,7 @@ function buildContractTx(
 }
 
 function toScBytes(hex: string): xdr.ScVal {
-  // @stellar/stellar-sdk v14 accepts plain Uint8Array in browser without Buffer polyfill
-  return xdr.ScVal.scvBytes(
-    hexToUint8Array(hex) as unknown as Parameters<typeof xdr.ScVal.scvBytes>[0]
-  );
+  return xdr.ScVal.scvBytes(hexToUint8Array(hex));
 }
 
 export interface TestnetBindingLookup {
@@ -176,12 +174,8 @@ export async function fetchTestnetBindingByG(
   const gBytes56 = new TextEncoder().encode(clean);
   const pkBytes32 = StrKey.decodeEd25519PublicKey(clean);
 
-  const gScVal = xdr.ScVal.scvBytes(
-    gBytes56 as unknown as Parameters<typeof xdr.ScVal.scvBytes>[0]
-  );
-  const pkScVal = xdr.ScVal.scvBytes(
-    pkBytes32 as unknown as Parameters<typeof xdr.ScVal.scvBytes>[0]
-  );
+  const gScVal = xdr.ScVal.scvBytes(gBytes56);
+  const pkScVal = xdr.ScVal.scvBytes(pkBytes32);
 
   const bindTx = buildContractTx(
     SIM_SOURCE_KEY,
@@ -302,24 +296,6 @@ function buildRegisterArgs(params: {
     toScBytes(params.journal_hex),
     toScBytes(params.seal_hex),
   ];
-}
-
-function parseSimSuccess(sim: rpc.Api.SimulateTransactionSuccessResponse): SimulationOutcome {
-  const resources = sim.transactionData.build().resources();
-  const cpuInstructions = resources.instructions();
-  const writeBytes = resources.writeBytes();
-  const minResourceFeeStroops = Number(sim.minResourceFee || "0");
-  const estimatedTotalFeeStroops = minResourceFeeStroops + Number(BASE_FEE);
-  return {
-    ok: true,
-    cpuInstructions,
-    cpuPctOfLimit: (cpuInstructions / TESTNET_TX_CPU_LIMIT) * 100,
-    writeBytes,
-    minResourceFeeStroops,
-    estimatedTotalFeeStroops,
-    estimatedTotalXlm: formatStroopsToXlm(estimatedTotalFeeStroops),
-    latestLedger: sim.latestLedger,
-  };
 }
 
 export async function simulateRegisterRecovery(
@@ -542,7 +518,7 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
       return {
         ok: false,
         feePayerPublicKey: feePayer.publicKey(),
-        error: mapSorobanRecoveryError(sent.errorResult?.toXDR("base64") || "sendTransaction ERROR"),
+        error: mapSorobanRecoveryError(sent.errorResult?.toXdr("base64") || "sendTransaction ERROR"),
       };
     }
 
