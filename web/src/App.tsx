@@ -10,8 +10,10 @@ import {
   RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
   STARK_PREPROCESSED_ROOT,
+  STARK_REBIND_DEMO,
   STARK_RECORDED_TX,
   STARK_RECOVERY_CONTRACT,
+  STARK_RECOVERY_PIN_CONTRACT,
   STARK_VERIFIER_CONTRACT,
   VERIFIER_V32_CONTRACT,
 } from "./data/recordedEvidence";
@@ -252,6 +254,9 @@ export default function App() {
   const [starkAttackResults, setStarkAttackResults] = useState<
     Partial<Record<StarkAttackId, { loading: boolean; outcome?: SimulationOutcome }>>
   >({});
+  const [starkPinLoading, setStarkPinLoading] = useState<boolean>(true);
+  const [starkPinStatus, setStarkPinStatus] = useState<RecoveryPinStatus | null>(null);
+  const [starkRebindStatus, setStarkRebindStatus] = useState<RecoveryPinStatus | null>(null);
 
   const [pqTargetMode, setPqTargetMode] = useState<"recorded" | "loaded">("recorded");
   const [pqPinStatus, setPqPinStatus] = useState<RecoveryPinStatus | null>(null);
@@ -321,6 +326,23 @@ export default function App() {
       cancelled = true;
     };
   }, [pqTargetMode, status?.bound, bundle.ed25519_pubkey_hex]);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetchRecoveryPinStatus(STARK_RECORDED_TX.ed25519PubkeyHex, STARK_RECOVERY_PIN_CONTRACT),
+      fetchRecoveryPinStatus(STARK_REBIND_DEMO.ed25519PubkeyHex, STARK_RECOVERY_PIN_CONTRACT),
+    ]).then(([recorded, rebind]) => {
+      if (!cancelled) {
+        setStarkPinStatus(recorded);
+        setStarkRebindStatus(rebind);
+        setStarkPinLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const policy = evaluateBundleSubmitPolicy({
     sourceKind: bundleSource,
@@ -1488,7 +1510,7 @@ export default function App() {
             Ed25519 is retired on Stellar, and in this prototype for disposable Testnet accounts.
             Trace blinding uses random padding rows and <span className="mono">rho</span> columns
             with rank and seed-swap checks, without a formal zero-knowledge proof or independent
-            review. Recovery Pin reads Registry v2 and does not cover STARK bindings.
+            review. A separate Recovery Pin instance covers STARK bindings.
           </div>
 
           <div className="grid-2 mb-16">
@@ -1672,8 +1694,41 @@ export default function App() {
                   <span>local_proving</span>
                   <span className="kv-val">{STARK_RECORDED_TX.provingTime}</span>
                 </div>
+                <div className="kv-row">
+                  <span>recovery_pin_status</span>
+                  <span className="kv-val">
+                    {starkPinLoading
+                      ? "checking Testnet overlay..."
+                      : starkPinStatus ?? "unavailable"}{" "}
+                    ·{" "}
+                    <a
+                      href={`${EXPLORER_CONTRACT_BASE}${STARK_RECOVERY_PIN_CONTRACT}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {shortMiddle(STARK_RECOVERY_PIN_CONTRACT, 6, 6)} ↗
+                    </a>
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span>rebind_demo_status</span>
+                  <span className="kv-val">
+                    {starkPinLoading
+                      ? "checking Testnet overlay..."
+                      : starkRebindStatus ?? "unavailable"}{" "}
+                    ·{" "}
+                    <a
+                      href={`${EXPLORER_TX_BASE}${STARK_REBIND_DEMO.rebindTxHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      tx {shortMiddle(STARK_REBIND_DEMO.rebindTxHash, 6, 6)} ↗
+                    </a>
+                  </span>
+                </div>
               </div>
               <p className="small muted">{STARK_RECORDED_TX.note}</p>
+              <p className="small muted">{STARK_REBIND_DEMO.note}</p>
             </div>
           </div>
 

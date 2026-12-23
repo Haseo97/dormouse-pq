@@ -16,6 +16,9 @@ export const STARK_VERIFIER_CONTRACT =
   "CDXIXI3DD5D722D3DZTE275J73F5MONCDV5Y6HRISYNQHWVY6RKEYD53";
 export const STARK_RECOVERY_CONTRACT =
   "CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI";
+/** Second RecoveryPinContract instance (same WASM as RECOVERY_PIN_CONTRACT) reading STARK_RECOVERY_CONTRACT. */
+export const STARK_RECOVERY_PIN_CONTRACT =
+  "CD4TZC7GGGARIY375W26W3HEHRBHZZJU5EYTRZA7MUCPNTIJMKBIFEJO";
 export const STARK_PREPROCESSED_ROOT =
   "036cd410a78339e8264470024bea82e3165f65fd037fe9e447e1e93331560ebc";
 export const STARK_PROOF_SYSTEM = "s2-stark-j96_b8_q22_p16-v1";
@@ -24,6 +27,7 @@ export const STARK_RECORDED_TX = {
   label: "register_recovery (Stage 3 S-two STARK)",
   badge: "RECORDED · SUCCESS",
   account: "GA5TNKXPDUK2S4H26X4UCQEFPRCHLPCAHBVHB3PSHS5476WXY5LXHZLQ",
+  ed25519PubkeyHex: "3b36aaef1d15a970faf5f94140857c4475bc40386a70edf23cbbcffad7c75773",
   txHash: "ec49c4c0ece553edaf6aeab4961c406e04fea9c43dcc49a8a5556fc8ee4c99d7",
   ledger: 6399939,
   cpuInsns: "130,601,560 (32.7% of 400M)",
@@ -32,6 +36,14 @@ export const STARK_RECORDED_TX = {
   proofSizeBytes: "83,660 B",
   provingTime: "1.06 s (~166 MiB peak RAM)",
   note: "Verified on-chain by StarkVerifierContract (S-two circle FRI over M31 with Keccak-256 Merkle & Fiat-Shamir, no BN254 pairing) + CAP-87 ML-DSA-44 challenge; nonce 0 -> 1.",
+};
+
+/** Live re-bind demo on one disposable account: owner key pinned at nonce 0, then replaced at nonce 1. */
+export const STARK_REBIND_DEMO = {
+  account: "GAQ5IO2WLHVAJQKUINPYAHFZLFNQOAOLZZWTOXIGCRXVYHYJDILPAJPF",
+  ed25519PubkeyHex: "21d43b5659ea04c154435f801cb9595b0701cbce6d375d06146f5c1f091a16f0",
+  rebindTxHash: "49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b",
+  note: "Re-bind demo (one disposable account, both sides played by us): a second proof from the same seed replaced the key in the registry, and the pin refuses the new key.",
 };
 
 export interface RecordedTxItem {

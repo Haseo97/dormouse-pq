@@ -998,6 +998,95 @@ fn test_real_wasm_cross_contract_benchmark_and_security() {
     );
 }
 
+/// The deployed `RecoveryPinContract` WASM reads its registry through `get_binding`, so it also
+/// covers `StarkRecoveryContract`, whose `RecoveryRecord` has the same fields as Registry v2.
+#[test]
+fn test_recovery_pin_wasm_covers_stark_bindings() {
+    let wasm_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target")
+        .join("wasm-out");
+    let pin_path = wasm_dir.join("recovery_pin.wasm");
+    if !pin_path.exists() {
+        if std::env::var("STARK_REQUIRE_WASM").is_ok() {
+            panic!(
+                "STARK_REQUIRE_WASM is set, but recovery_pin.wasm is missing at {}",
+                wasm_dir.display()
+            );
+        }
+        std::eprintln!(
+            "Skipping Recovery Pin WASM test (fetch recovery_pin.wasm into {} first)",
+            wasm_dir.display()
+        );
+        return;
+    }
+    let pin_wasm = fs::read(&pin_path).expect("read recovery_pin.wasm");
+
+    let env = Env::default();
+    let (_, recovery_addr, client) = deploy_pair(&env);
+    let pin_id = env.register(pin_wasm.as_slice(), (recovery_addr.clone(),));
+
+    let f = load_honest_fixture();
+    let (pk, scalar, ml_pk, ml_sig, journal, proof) = fixture_args(&env, &f);
+    let msg = Bytes::from_slice(&env, &hex::decode(&f.post_action_msg_hex).unwrap());
+    let ctx = Bytes::from_slice(&env, &hex::decode(&f.post_action_ctx_hex).unwrap());
+    let sig = BytesN::from_array(&env, &hex_arr::<2420>(&f.post_action_sig_hex));
+
+    // A unit-variant `PinStatus` is encoded as a one-element vector holding its name.
+    let status = || {
+        env.invoke_contract::<soroban_sdk::Vec<Symbol>>(
+            &pin_id,
+            &Symbol::new(&env, "status"),
+            (pk.clone(),).into_val(&env),
+        )
+    };
+    let expect_status = |name: &str| soroban_sdk::vec![&env, Symbol::new(&env, name)];
+    let verify_pinned = || {
+        env.try_invoke_contract::<bool, soroban_sdk::InvokeError>(
+            &pin_id,
+            &Symbol::new(&env, "verify_pinned_signature"),
+            (pk.clone(), msg.clone(), sig.clone(), ctx.clone()).into_val(&env),
+        )
+    };
+
+    // 1. Nonce-0 STARK binding -> pin -> Pinned
+    let record = client.register_recovery(&pk, &scalar, &ml_pk, &ml_sig, &journal, &proof);
+    assert_eq!(record.nonce, 0);
+    assert_eq!(status(), expect_status("Unpinned"));
+    let _: Val = env.invoke_contract(
+        &pin_id,
+        &Symbol::new(&env, "pin"),
+        (pk.clone(),).into_val(&env),
+    );
+    assert_eq!(status(), expect_status("Pinned"));
+
+    // 2. The bound key can sign through the pin
+    assert_eq!(verify_pinned(), Ok(Ok(true)));
+
+    // 3. A different ML-DSA key at nonce 1 (as after a second seed proof) -> Rebound, #6
+    let (other_pk, _) = ml_dsa_44::KG::keygen_from_seed(&[0x22u8; 32]);
+    let other_pk = other_pk.into_bytes();
+    let rebound = crate::RecoveryRecord {
+        ml_dsa_pubkey: BytesN::from_array(&env, &other_pk),
+        ml_dsa_pubkey_hash: BytesN::from_array(&env, &hash_ml_dsa_pubkey(&other_pk)),
+        nonce: 1,
+        ..record.clone()
+    };
+    assert_ne!(rebound.ml_dsa_pubkey_hash, record.ml_dsa_pubkey_hash);
+    env.as_contract(&recovery_addr, || {
+        env.storage()
+            .persistent()
+            .set(&crate::DataKey::Binding(pk.clone()), &rebound);
+    });
+    assert_eq!(client.get_binding(&pk), Some(rebound));
+    assert_eq!(status(), expect_status("Rebound"));
+    assert_eq!(
+        verify_pinned(),
+        Err(Ok(soroban_sdk::InvokeError::Contract(6)))
+    );
+}
+
 #[test]
 fn test_legacy_k96_b6_q13_p18_proof_rejected_error_2() {
     let env = Env::default();

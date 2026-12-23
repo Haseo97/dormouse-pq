@@ -16,8 +16,11 @@ import {
 } from "@stellar/stellar-sdk";
 import {
   RECORDED_ACCOUNT,
+  RECOVERY_PIN_WASM_HASH,
   REGISTRY_V2_CONTRACT,
   REGISTRY_V2_WASM_HASH,
+  STARK_PIN_CONTRACT,
+  STARK_REBIND_ACCOUNT,
   STARK_RECORDED_ACCOUNT,
   STARK_RECOVERY_CONTRACT,
   STARK_RECOVERY_WASM_HASH,
@@ -46,6 +49,14 @@ const VERIFY_BOUND_SIG_TX =
 const STARK_REGISTER_RECOVERY_TX =
   "ec49c4c0ece553edaf6aeab4961c406e04fea9c43dcc49a8a5556fc8ee4c99d7";
 const EXPECTED_STARK_BOUND_LEDGER = 6399939;
+const STARK_PIN_TXS = [
+  ["STARK pin deploy tx", "e5661f8388cc27a6ada28ac1a8e61f184fa0b90075a8e8140e7586c832863c60"],
+  ["STARK pin tx (recorded account)", "081a209cf521eb36c1f7ceb66794bea27a283acf0e421b4ccf5f6adadad2412d"],
+  ["STARK re-bind demo: owner register_recovery tx", "33e5058f9203df5f4b82340329e1d5858b64fae7fe359711f5b5fe26d90620b2"],
+  ["STARK re-bind demo: pin tx", "881637a30ff90a0430cd4aec151d614bfe95c947198fa3a5dafa5635171685e9"],
+  ["STARK re-bind demo: second register_recovery tx", "49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b"],
+  ["STARK pin and re-bind TTL extension tx", "4f89cd523c5cd588098b4e08be963dc4fdbe9c2dec36b034db3569922147248b"],
+];
 const STARK_MIN_TTL_LEDGER = 7_083_268;
 const EXPECTED_STARK_REGISTRY_ID = crypto
   .createHash("sha256")
@@ -395,7 +406,40 @@ async function main() {
     report("FAIL", "STARK demo bundle nonce check", err.message);
   }
 
-  // 7. TTL remaining for all 17 entries (11 original + 6 STARK >= 7,083,268)
+  // 7. Second Recovery Pin instance covering the STARK registry, and the live re-bind demo
+  await checkContractAndWasm(server, "STARK Pin", STARK_PIN_CONTRACT, RECOVERY_PIN_WASM_HASH);
+  try {
+    const pinRegistry = String(await simulateReadOnly(server, STARK_PIN_CONTRACT, "get_registry"));
+    if (pinRegistry === STARK_RECOVERY_CONTRACT) {
+      report("PASS", "STARK Pin get_registry", pinRegistry);
+    } else {
+      report("FAIL", "STARK Pin get_registry", `expected ${STARK_RECOVERY_CONTRACT}, got ${pinRegistry}`);
+    }
+  } catch (err) {
+    report("FAIL", "STARK Pin get_registry", err.message);
+  }
+  for (const [label, txHash] of STARK_PIN_TXS) {
+    await checkTxSuccess(server, label, txHash);
+  }
+  for (const [label, account, expected] of [
+    ["STARK Pin status, recorded account", STARK_RECORDED_ACCOUNT, "Pinned"],
+    ["STARK Pin status, re-bind demo account", STARK_REBIND_ACCOUNT, "Rebound"],
+  ]) {
+    try {
+      const pk = xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(account)));
+      const raw = await simulateReadOnly(server, STARK_PIN_CONTRACT, "status", [pk]);
+      const actual = Array.isArray(raw) ? raw[0] : raw;
+      report(
+        actual === expected ? "PASS" : "FAIL",
+        `${label} (${account.slice(0, 10)}...)`,
+        actual === expected ? actual : `expected ${expected}, got ${actual}`
+      );
+    } catch (err) {
+      report("FAIL", `${label} (${account.slice(0, 10)}...)`, err.message);
+    }
+  }
+
+  // 8. TTL remaining for all 22 entries (11 original + 11 STARK >= 7,083,268)
   try {
     const ttl = await inspectTtlEntries(server);
     for (const row of ttl.rows) {

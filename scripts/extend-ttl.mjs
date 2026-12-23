@@ -48,11 +48,17 @@ export const STARK_RECOVERY_WASM_HASH =
   "0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60";
 export const STARK_RECORDED_ACCOUNT =
   "GA5TNKXPDUK2S4H26X4UCQEFPRCHLPCAHBVHB3PSHS5476WXY5LXHZLQ";
+// Second RecoveryPinContract instance (same WASM as RECOVERY_PIN_CONTRACT) reading STARK_RECOVERY_CONTRACT.
+export const STARK_PIN_CONTRACT =
+  "CD4TZC7GGGARIY375W26W3HEHRBHZZJU5EYTRZA7MUCPNTIJMKBIFEJO";
+// Disposable account of the live re-bind demo (owner key pinned at nonce 0, then replaced at nonce 1).
+export const STARK_REBIND_ACCOUNT =
+  "GAQ5IO2WLHVAJQKUINPYAHFZLFNQOAOLZZWTOXIGCRXVYHYJDILPAJPF";
 
 const SECONDS_PER_LEDGER = 5;
 const FALLBACK_EXTEND_TO = 120_000;
 const SAFETY_MARGIN_LEDGERS = 100;
-// Default absolute target ledger for the 6 STARK entries (past 31 January 2027).
+// Default absolute target ledger for the 11 STARK entries (past 31 January 2027).
 export const DEFAULT_STARK_TARGET_LEDGER = 7_083_268;
 // Stellar transaction fee is a u32 (max 4,294,967,295 stroops = ~429.5 XLM).
 // Keep a generous safety headroom so a single ExtendFootprintTTL tx never overflows u32.
@@ -68,6 +74,10 @@ export function buildTtlLedgerKeys() {
   const gclPubkeyBytes = Buffer.from(StrKey.decodeEd25519PublicKey(GCL44XS7_ACCOUNT));
   const starkRecordedPubkeyBytes = Buffer.from(
     StrKey.decodeEd25519PublicKey(STARK_RECORDED_ACCOUNT)
+  );
+  const starkPinScAddr = Address.fromString(STARK_PIN_CONTRACT).toScAddress();
+  const starkRebindPubkeyBytes = Buffer.from(
+    StrKey.decodeEd25519PublicKey(STARK_REBIND_ACCOUNT)
   );
 
   return [
@@ -253,6 +263,73 @@ export function buildTtlLedgerKeys() {
           key: xdr.ScVal.scvVec([
             xdr.ScVal.scvSymbol("Nonce"),
             xdr.ScVal.scvBytes(starkRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Pin instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkPinScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Pin record (GA5TNKXP...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkPinScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Pin"),
+            xdr.ScVal.scvBytes(starkRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Binding (GAQ5IO2W...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Binding"),
+            xdr.ScVal.scvBytes(starkRebindPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Nonce (GAQ5IO2W...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(starkRebindPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "STARK Pin record (GAQ5IO2W...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: starkPinScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Pin"),
+            xdr.ScVal.scvBytes(starkRebindPubkeyBytes),
           ]),
           durability: xdr.ContractDataDurability.persistent,
         })
@@ -487,12 +564,12 @@ function printUsage() {
       "  --source <alias>             Stellar CLI Testnet identity alias to pay fees.",
       "  --entries 1,2,...            Comma-separated 1-based entry indices to process.",
       "  --extend-to <ledgers>        Relative ledger TTL for core entries 1-11 (default: maxEntryTtl - 100).",
-      `  --stark-extend-to <ledger>   Absolute target ledger for STARK entries 12-17 (default: ${DEFAULT_STARK_TARGET_LEDGER},`,
+      `  --stark-extend-to <ledger>   Absolute target ledger for STARK entries 12-22 (default: ${DEFAULT_STARK_TARGET_LEDGER},`,
       "                               ~31 January 2027). STARK entries already at or above this ledger are skipped",
       "                               with 0 fee; entries below it are extended in separate transaction(s) with",
       "                               relative extendTo = targetLedger - latestLedger.",
       "",
-      "Extends TTL for all 17 Dormouse Testnet Soroban entries (automatically splitting",
+      "Extends TTL for all 22 Dormouse Testnet Soroban entries (automatically splitting",
       "into multiple ExtendFootprintTTL transactions if a single batch exceeds the u32 safety budget):",
       "   1. Verifier instance           (CAE74...CFRM)",
       "   2. Verifier WASM code          (c9066...c5a8)",
@@ -511,6 +588,11 @@ function printUsage() {
       "  15. STARK Recovery WASM code    (0fb1d...4f60)",
       "  16. STARK Binding               (GA5TNKXP...)",
       "  17. STARK Nonce                 (GA5TNKXP...)",
+      "  18. STARK Pin instance          (CD4TZ...FEJO)",
+      "  19. STARK Pin record            (GA5TNKXP...)",
+      "  20. STARK Binding               (GAQ5IO2W...)",
+      "  21. STARK Nonce                 (GAQ5IO2W...)",
+      "  22. STARK Pin record            (GAQ5IO2W...)",
     ].join("\n")
   );
 }
@@ -729,7 +811,7 @@ async function main() {
     ).toFixed(2)} days)`
   );
   console.log(
-    `STARK (12-17) target ledger=${starkExtendToLedger} (default ${DEFAULT_STARK_TARGET_LEDGER}, ~2027-01-31) -> relative extendTo=${starkRelativeExtendTo} ledgers (~${(
+    `STARK (12-22) target ledger=${starkExtendToLedger} (default ${DEFAULT_STARK_TARGET_LEDGER}, ~2027-01-31) -> relative extendTo=${starkRelativeExtendTo} ledgers (~${(
       (starkRelativeExtendTo * SECONDS_PER_LEDGER) /
       86_400
     ).toFixed(2)} days from latest ledger ${before.latestLedger})`

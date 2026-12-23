@@ -445,13 +445,14 @@ export async function simulateAttackScenario(
 export type RecoveryPinStatus = "Unpinned" | "Pinned" | "Rebound" | "Missing";
 
 export async function fetchRecoveryPinStatus(
-  ed25519PubkeyHex: string
+  ed25519PubkeyHex: string,
+  pinContract: string = RECOVERY_PIN_CONTRACT
 ): Promise<RecoveryPinStatus | null> {
   try {
     const tx = buildContractTx(
       SIM_SOURCE_KEY,
       "0",
-      RECOVERY_PIN_CONTRACT,
+      pinContract,
       "status",
       [toScBytes(ed25519PubkeyHex)]
     );
