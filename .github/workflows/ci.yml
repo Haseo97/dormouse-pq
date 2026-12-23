@@ -75,7 +75,9 @@ jobs:
         run: cargo test --manifest-path stark/Cargo.toml
 
       - name: Install pinned nightly toolchain for STARK prover
-        uses: dtolnay/rust-toolchain@nightly-2026-01-15
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-01-15
 
       - name: Run STARK prover & seed-hiding tests (B.1-B.5, pinned nightly)
         run: cargo test --release --manifest-path stark/prover/Cargo.toml
