@@ -32,7 +32,13 @@ export interface MappedRecoveryError {
   contractCode?: number;
   title: string;
   message: string;
-  layer: "contract_precheck" | "cap87_host" | "risc0_verifier" | "soroban_runtime" | "network";
+  layer:
+    | "contract_precheck"
+    | "cap87_host"
+    | "risc0_verifier"
+    | "stark_verifier"
+    | "soroban_runtime"
+    | "network";
   raw: string;
 }
 
@@ -207,4 +213,23 @@ export function mapSorobanRecoveryError(err: unknown): MappedRecoveryError {
     layer: "soroban_runtime",
     raw,
   };
+}
+
+/**
+ * Maps StarkRecoveryContract simulation errors. Error #2 is relabeled because the
+ * rejecting contract is StarkVerifierContract (S-two STARK proof / Ed25519 scalar check),
+ * not the RISC Zero Groth16 verifier; all other errors use mapSorobanRecoveryError as-is.
+ */
+export function mapStarkSimulationError(rawErr: unknown): MappedRecoveryError {
+  const mapped = mapSorobanRecoveryError(rawErr);
+  if (mapped.code === "INVALID_ZK_PROOF") {
+    return {
+      ...mapped,
+      title: "STARK proof or scalar check rejected",
+      message:
+        "StarkVerifierContract rejected the S-two STARK proof or Ed25519 scalar check (tampered proof, unclamped scalar, wrong public key, or mismatched journal digest).",
+      layer: "stark_verifier",
+    };
+  }
+  return mapped;
 }

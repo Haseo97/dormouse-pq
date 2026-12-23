@@ -10,7 +10,11 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
-import { mapSorobanRecoveryError, type MappedRecoveryError } from "@client/errors.ts";
+import {
+  mapSorobanRecoveryError,
+  mapStarkSimulationError,
+  type MappedRecoveryError,
+} from "@client/errors.ts";
 import {
   RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
@@ -594,19 +598,6 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
 }
 
 export const TESTNET_TX_SIZE_LIMIT = 132_096;
-
-function mapStarkSimulationError(rawErr: unknown): MappedRecoveryError {
-  const mapped = mapSorobanRecoveryError(rawErr);
-  if (mapped.code === "INVALID_ZK_PROOF") {
-    return {
-      ...mapped,
-      title: "STARK proof or scalar check rejected",
-      message:
-        "StarkVerifierContract rejected the S-two STARK proof or Ed25519 scalar check (tampered proof, unclamped scalar, wrong public key, or mismatched journal digest).",
-    };
-  }
-  return mapped;
-}
 
 function buildStarkRegisterArgs(params: {
   ed25519_pubkey_hex: string;

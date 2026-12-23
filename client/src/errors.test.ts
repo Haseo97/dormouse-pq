@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mapSorobanRecoveryError } from "./errors.ts";
+import { mapSorobanRecoveryError, mapStarkSimulationError } from "./errors.ts";
 
 test("maps front-running ML-DSA pubkey mismatch (#10)", () => {
   const mapped = mapSorobanRecoveryError(
@@ -66,4 +66,18 @@ test("maps malformed journal (#7), empty seal (#6), and unbound account (#4)", (
   assert.equal(mapSorobanRecoveryError("Error(Contract, #7)").code, "MALFORMED_JOURNAL");
   assert.equal(mapSorobanRecoveryError("Error(Contract, #6)").code, "EMPTY_SEAL");
   assert.equal(mapSorobanRecoveryError("Error(Contract, #4)").code, "NOT_BOUND");
+});
+
+test("labels STARK proof rejections (#2) as stark_verifier without changing the Groth16 path", () => {
+  const stark2 = mapStarkSimulationError("HostError: Error(Contract, #2)");
+  assert.equal(stark2.code, "INVALID_ZK_PROOF");
+  assert.equal(stark2.layer, "stark_verifier");
+  assert.equal(stark2.title, "STARK proof or scalar check rejected");
+  assert.match(stark2.message, /StarkVerifierContract rejected the S-two STARK proof/);
+
+  assert.equal(mapSorobanRecoveryError("HostError: Error(Contract, #2)").layer, "risc0_verifier");
+
+  const stark9 = mapStarkSimulationError("HostError: Error(Contract, #9)");
+  assert.equal(stark9.code, "ACCOUNT_MISMATCH");
+  assert.equal(stark9.layer, "contract_precheck");
 });
