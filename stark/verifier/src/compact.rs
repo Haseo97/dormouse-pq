@@ -67,6 +67,21 @@ impl<'a> Reader<'a> {
         Ok(SecureField::from_m31_array([a, b, c, d]))
     }
 
+    fn read_bases(&mut self, n: usize) -> Result<Vec<BaseField>, &'static str> {
+        let bytes = self.read_exact(n.checked_mul(4).ok_or("overflow")?)?;
+        let mut out = Vec::with_capacity(n);
+        let mut max = 0u32;
+        for b in bytes.chunks_exact(4) {
+            let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            max = max.max(v);
+            out.push(BaseField::from_u32_unchecked(v));
+        }
+        if max >= P {
+            return Err("non-canonical M31 element");
+        }
+        Ok(out)
+    }
+
     fn read_hash<H: MerkleHasherLifted>(&mut self) -> Result<H::Hash, &'static str>
     where
         for<'b> H::Hash: From<&'b [u8]>,
@@ -163,11 +178,7 @@ where
         let mut cols = Vec::with_capacity(n_cols);
         for _ in 0..n_cols {
             let n_vals = r.read_len(1024)?;
-            let mut vals = Vec::with_capacity(n_vals);
-            for _ in 0..n_vals {
-                vals.push(r.read_base()?);
-            }
-            cols.push(vals);
+            cols.push(r.read_bases(n_vals)?);
         }
         queried_values.push(cols);
     }

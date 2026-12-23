@@ -77,14 +77,19 @@ impl ColumnSampleBatch {
     pub fn new_vec(samples_with_rand: &[&Vec<(PointSample, SecureField)>]) -> Vec<Self> {
         // Group samples by point, and create a ColumnSampleBatch for each point.
         // This should keep a stable ordering.
-        let mut grouped_samples = IndexMap::default();
+        let mut grouped_samples: Vec<(CirclePoint<SecureField>, Vec<NumeratorData>)> = Vec::new();
         for (column_index, samples) in samples_with_rand.iter().enumerate() {
             for (sample, rand_pow) in samples.iter() {
-                grouped_samples.entry(sample.point).or_insert_with(Vec::new).push(NumeratorData {
+                let data = NumeratorData {
                     column_index,
                     sample_value: sample.value,
                     random_coeff: *rand_pow,
-                });
+                };
+                // Only a handful of distinct points: a linear scan is cheaper than hashing.
+                match grouped_samples.iter_mut().find(|(point, _)| *point == sample.point) {
+                    Some((_, group)) => group.push(data),
+                    None => grouped_samples.push((sample.point, std_shims::vec![data])),
+                }
             }
         }
         grouped_samples
@@ -132,21 +137,78 @@ pub fn fri_answers(
     let sample_batches =
         ColumnSampleBatch::new_vec(&samples_with_randomness.iter().flatten().collect::<Vec<_>>());
     let lifting_domain = CanonicCoset::new(lifting_log_size).circle_domain();
-    // Compute the quotient constants for all batches.
-    let quotient_constants = quotient_constants(&sample_batches);
+    let batches: Vec<BatchSums> = sample_batches.iter().map(BatchSums::new).collect();
+    let points: Vec<_> = sample_batches.iter().map(|b| b.point).collect();
     let mut res = Vec::with_capacity(query_positions.len());
+    let mut row = Vec::with_capacity(queried_values.len());
     for (idx, position) in query_positions.iter().enumerate() {
-        let queried_values_at_row = queried_values.iter().map(|col| col[idx]).collect_vec();
-        let domain_point = lifting_domain.at(bit_reverse_index(*position, lifting_log_size));
-
-        res.push(accumulate_row_quotients(
-            &sample_batches,
-            &queried_values_at_row,
-            &quotient_constants,
-            domain_point,
-        ));
+        row.clear();
+        row.extend(queried_values.iter().map(|col| col[idx].0));
+        let p = lifting_domain.at(bit_reverse_index(*position, lifting_log_size));
+        let inverses = denominator_inverses(&points, p);
+        let mut acc = SecureField::zero();
+        for (batch, inv) in batches.iter().zip(inverses) {
+            acc += batch.numerator(&row, p.y).mul_cm31(inv);
+        }
+        res.push(acc);
     }
     Ok(res)
+}
+
+/// Per-batch constants. With `c = conj(y) - y`, `a_i = conj(v_i) - v_i`, `b_i = v_i c - a_i y`:
+/// `sum r_i (c f_i(p) - a_i p.y - b_i) = c (sum r_i f_i(p) - V) + A (y - p.y)`,
+/// where `V = sum r_i v_i` and `A = sum r_i a_i` do not depend on the query.
+struct BatchSums {
+    y: SecureField,
+    c: SecureField,
+    v: SecureField,
+    a: SecureField,
+    terms: Vec<(u32, [u32; 4])>,
+}
+
+impl BatchSums {
+    fn new(batch: &ColumnSampleBatch) -> Self {
+        use crate::core::fields::ComplexConjugate;
+        let y = batch.point.y;
+        assert_ne!(y, y.complex_conjugate(), "Cannot evaluate a line with a single point.");
+        // v_i = p_i + q_i u  =>  V = X + Y u, A = -2 Y u.
+        let (mut xs, mut ys) = (SecureField::zero(), SecureField::zero());
+        let mut terms = Vec::with_capacity(batch.cols_vals_randpows.len());
+        for t in &batch.cols_vals_randpows {
+            xs += t.random_coeff.mul_cm31(t.sample_value.0);
+            ys += t.random_coeff.mul_cm31(t.sample_value.1);
+            let r = t.random_coeff.to_m31_array();
+            terms.push((t.column_index as u32, [r[0].0, r[1].0, r[2].0, r[3].0]));
+        }
+        let yu = ys * SecureField::from_u32_unchecked(0, 0, 1, 0);
+        Self { y, c: y.complex_conjugate() - y, v: xs + yu, a: -(yu + yu), terms }
+    }
+
+    fn numerator(&self, row: &[u32], py: BaseField) -> SecureField {
+        const P64: u64 = crate::core::fields::m31::P as u64;
+        let mut tot = [0u64; 4];
+        for group in self.terms.chunks(4) {
+            // At most four products of values < P, so the sum is < 2^64.
+            let mut s = [0u64; 4];
+            for (col, r) in group {
+                let f = row[*col as usize] as u64;
+                s[0] = s[0].wrapping_add(f.wrapping_mul(r[0] as u64));
+                s[1] = s[1].wrapping_add(f.wrapping_mul(r[1] as u64));
+                s[2] = s[2].wrapping_add(f.wrapping_mul(r[2] as u64));
+                s[3] = s[3].wrapping_add(f.wrapping_mul(r[3] as u64));
+            }
+            for j in 0..4 {
+                tot[j] = tot[j].wrapping_add((s[j] & P64).wrapping_add(s[j] >> 31));
+            }
+        }
+        let sum = SecureField::from_m31(
+            M31::reduce_wide(tot[0]),
+            M31::reduce_wide(tot[1]),
+            M31::reduce_wide(tot[2]),
+            M31::reduce_wide(tot[3]),
+        );
+        self.c * (sum - self.v) + self.a * (self.y - py)
+    }
 }
 
 pub fn accumulate_row_quotients(

@@ -21,3 +21,7 @@ lto = true
 [profile.release.package.stwo]
 opt-level = 2
 overflow-checks = true
+
+[profile.release.package.stark-verifier]
+opt-level = "z"
+overflow-checks = true

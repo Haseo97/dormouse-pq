@@ -193,6 +193,26 @@ pub const SECURE_FIELD_CIRCLE_GEN: CirclePoint<SecureField> = CirclePoint {
 /// Order of [SECURE_FIELD_CIRCLE_GEN].
 pub const SECURE_FIELD_CIRCLE_ORDER: u128 = P4 - 1;
 
+const fn gen_doublings() -> [CirclePoint<M31>; 31] {
+    const fn m(a: u32, b: u32) -> u64 {
+        (a as u64 * b as u64) % (crate::core::fields::m31::P as u64)
+    }
+    let p = crate::core::fields::m31::P as u64;
+    let mut t = [M31_CIRCLE_GEN; 31];
+    let mut i = 1;
+    while i < 31 {
+        let (x, y) = (t[i - 1].x.0, t[i - 1].y.0);
+        t[i] = CirclePoint {
+            x: M31(((2 * m(x, x) + p - 1) % p) as u32),
+            y: M31(((2 * m(x, y)) % p) as u32),
+        };
+        i += 1;
+    }
+    t
+}
+/// `GEN_DOUBLINGS[k] = 2^k * M31_CIRCLE_GEN`, computed at compile time.
+static GEN_DOUBLINGS: [CirclePoint<M31>; 31] = gen_doublings();
+
 /// Integer i that represent the circle point i * CIRCLE_GEN. Treated as an
 /// additive ring modulo `1 << M31_CIRCLE_LOG_ORDER`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Ord, PartialOrd)]
@@ -217,7 +237,13 @@ impl CirclePointIndex {
     }
 
     pub fn to_point(self) -> CirclePoint<M31> {
-        M31_CIRCLE_GEN.mul(self.0 as u128)
+        let mut bits = (self.0 as u32) & ((1 << M31_CIRCLE_LOG_ORDER) - 1);
+        let mut res = CirclePoint::<M31>::zero();
+        while bits != 0 {
+            res = res + GEN_DOUBLINGS[bits.trailing_zeros() as usize];
+            bits &= bits.wrapping_sub(1);
+        }
+        res
     }
 
     pub fn half(self) -> Self {

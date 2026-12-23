@@ -107,9 +107,10 @@ impl MerkleHasherLifted for SorobanKeccakHasher {
     }
 
     fn update_leaf(&mut self, column_values: &[BaseField]) {
-        self.buf.reserve(column_values.len() * 4);
-        for x in column_values {
-            self.buf.extend_from_slice(&x.0.to_be_bytes());
+        let start = self.buf.len();
+        self.buf.resize(start + column_values.len() * 4, 0);
+        for (dst, x) in self.buf[start..].chunks_exact_mut(4).zip(column_values) {
+            dst.copy_from_slice(&x.0.to_be_bytes());
         }
     }
 

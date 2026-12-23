@@ -77,7 +77,29 @@ impl Mul for QM31 {
 
     fn mul(self, rhs: Self) -> Self::Output {
         // (a + bu) * (c + du) = (ac + rbd) + (ad + bc)u.
-        Self(self.0 * rhs.0 + R * self.1 * rhs.1, self.0 * rhs.1 + self.1 * rhs.0)
+        // Lazy reduction: every operand is <= P, so a sum of four products is < 2^64.
+        const P64: u64 = super::m31::P as u64;
+        #[inline(always)]
+        const fn dot(a: [u64; 4], b: [u64; 4]) -> M31 {
+            M31::reduce_wide(
+                a[0].wrapping_mul(b[0])
+                    .wrapping_add(a[1].wrapping_mul(b[1]))
+                    .wrapping_add(a[2].wrapping_mul(b[2]))
+                    .wrapping_add(a[3].wrapping_mul(b[3])),
+            )
+        }
+        let [a0, a1, a2, a3] =
+            [self.0.0.0 as u64, self.0.1.0 as u64, self.1.0.0 as u64, self.1.1.0 as u64];
+        let b = [rhs.0.0.0 as u64, rhs.0.1.0 as u64, rhs.1.0.0 as u64, rhs.1.1.0 as u64];
+        let (n1, n3) = (P64.wrapping_sub(a1), P64.wrapping_sub(a3));
+        // (2 + i)(a2 + a3 i) = t + s i
+        let t = M31::reduce_wide(a2.wrapping_add(a2).wrapping_add(n3)).0 as u64;
+        let s = M31::reduce_wide(a3.wrapping_add(a3).wrapping_add(a2)).0 as u64;
+        let ns = P64.wrapping_sub(s);
+        Self(
+            CM31(dot([a0, n1, t, ns], b), dot([a1, a0, s, t], b)),
+            CM31(dot([a2, n3, a0, n1], b), dot([a3, a2, a1, a0], b)),
+        )
     }
 }
 

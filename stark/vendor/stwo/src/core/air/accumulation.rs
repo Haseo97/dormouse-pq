@@ -27,6 +27,31 @@ impl PointEvaluationAccumulator {
         self.accumulation = self.accumulation * self.random_coeff + evaluation;
     }
 
+    /// Same result as `accumulate(selector * e)` for every `e`, with one selector product.
+    pub fn accumulate_scaled(
+        &mut self,
+        selector: SecureField,
+        evals: impl Iterator<Item = SecureField>,
+    ) {
+        let (mut group, mut n) = (SecureField::default(), 0u32);
+        for e in evals {
+            group = group * self.random_coeff + e;
+            n += 1;
+        }
+        let (mut pow, mut base) =
+            (SecureField::from(crate::core::fields::m31::M31(1)), self.random_coeff);
+        while n > 0 {
+            if n & 1 == 1 {
+                pow = pow * base;
+            }
+            n >>= 1;
+            if n > 0 {
+                base = base * base;
+            }
+        }
+        self.accumulation = self.accumulation * pow + selector * group;
+    }
+
     pub const fn finalize(self) -> SecureField {
         self.accumulation
     }

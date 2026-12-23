@@ -46,7 +46,14 @@ impl Mul for CM31 {
 
     fn mul(self, rhs: Self) -> Self::Output {
         // (a + bi) * (c + di) = (ac - bd) + (ad + bc)i.
-        Self(self.0 * rhs.0 - self.1 * rhs.1, self.0 * rhs.1 + self.1 * rhs.0)
+        use crate::core::fields::m31::P;
+        let (a0, a1) = (self.0.0 as u64, self.1.0 as u64);
+        let (b0, b1) = (rhs.0.0 as u64, rhs.1.0 as u64);
+        let n1 = (P as u64).wrapping_sub(a1);
+        Self(
+            M31::reduce_wide(a0.wrapping_mul(b0).wrapping_add(n1.wrapping_mul(b1))),
+            M31::reduce_wide(a0.wrapping_mul(b1).wrapping_add(a1.wrapping_mul(b0))),
+        )
     }
 }
 

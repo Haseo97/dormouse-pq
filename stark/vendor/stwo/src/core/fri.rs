@@ -670,6 +670,10 @@ impl SparseEvaluation {
         zip(self.subset_evals, self.subset_domain_initial_indexes)
             .map(|(eval, domain_initial_index)| {
                 let fold_domain_initial = source_domain.coset().index_at(domain_initial_index);
+                if fold_step == 2 {
+                    let p = fold_domain_initial.to_point();
+                    return fold_line_by_4(&eval, p, fold_alpha);
+                }
                 let fold_domain = LineDomain::new(Coset::new(fold_domain_initial, fold_step));
                 fold_coset(eval, fold_domain, fold_alpha)
             })
@@ -686,6 +690,10 @@ impl SparseEvaluation {
         zip(self.subset_evals, self.subset_domain_initial_indexes)
             .map(|(eval, domain_initial_index)| {
                 let fold_domain_initial = source_domain.index_at(domain_initial_index);
+                if fold_step == 2 {
+                    let p = fold_domain_initial.to_point();
+                    return fold_circle_by_4(&eval, p, fold_alpha);
+                }
                 let circle_fold_domain =
                     CircleDomain::new(Coset::new(fold_domain_initial, fold_step - 1));
 
@@ -706,6 +714,34 @@ impl SparseEvaluation {
             })
             .collect()
     }
+}
+
+/// Two line folds over the 4-point coset starting at `p`. The step of that coset is the order-4
+/// point `(0, -1)`, so its x-coordinates (bit-reversed pairs) are `p.x` and `p.y`, and the folded
+/// domain starts at `2 p.x^2 - 1`.
+pub(crate) fn fold_line_by_4(
+    e: &[SecureField],
+    p: crate::core::circle::CirclePoint<BaseField>,
+    alpha: SecureField,
+) -> SecureField {
+    let one = BaseField::from_u32_unchecked(1);
+    let x2 = p.x * p.x;
+    let inv = crate::core::fields::batch_inverse(&[p.x, p.y, x2 + x2 - one]);
+    let g0 = (e[0] + e[1]) + alpha * ((e[0] - e[1]) * inv[0]);
+    let g1 = (e[2] + e[3]) + alpha * ((e[2] - e[3]) * inv[1]);
+    (g0 + g1) + alpha * alpha * ((g0 - g1) * inv[2])
+}
+
+/// One circle-to-line fold and one line fold over `{p, conj(p), -p, -conj(p)}`.
+pub(crate) fn fold_circle_by_4(
+    e: &[SecureField],
+    p: crate::core::circle::CirclePoint<BaseField>,
+    alpha: SecureField,
+) -> SecureField {
+    let inv = crate::core::fields::batch_inverse(&[p.y, p.x]);
+    let g0 = (e[0] + e[1]) + alpha * ((e[0] - e[1]) * inv[0]);
+    let g1 = (e[2] + e[3]) - alpha * ((e[2] - e[3]) * inv[0]);
+    (g0 + g1) + alpha * alpha * ((g0 - g1) * inv[1])
 }
 
 /// Folds a degree `d` polynomial into a degree `d/2` polynomial.

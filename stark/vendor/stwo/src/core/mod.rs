@@ -5,6 +5,8 @@ pub mod air;
 pub mod channel;
 pub mod circle;
 pub mod constraints;
+#[cfg(test)]
+mod fast_path_tests;
 pub mod fft;
 pub mod fields;
 mod fraction;

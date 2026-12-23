@@ -114,43 +114,58 @@ impl<H: MerkleHasherLifted> MerkleVerifierLifted<H> {
             .map(|(vals, _)| vals)
             .collect_vec();
 
-        // Dedup the query positions and the associated queried values.
-        let mut positions_and_values: HashMap<usize, Vec<BaseField>> = Default::default();
-        for (idx, pos) in query_positions.iter().enumerate() {
-            let values = queried_values_sorted_by_log_size
-                .iter()
-                .map(|col_vals| col_vals[idx])
-                .collect_vec();
-            match positions_and_values.entry(*pos) {
-                // If we encounter `pos` for the first time, we insert the queried values.
-                Entry::Vacant(entry) => {
-                    entry.insert(values);
-                }
-                // Otherwise, we check that the queried values are equal to what's already in the
-                // map.
-                Entry::Occupied(entry) => {
-                    let old_values = entry.get();
-                    assert_eq!(old_values, &values);
+        let mut prev_layer_hashes: Vec<(usize, H::Hash)>;
+        if query_positions.windows(2).all(|w| w[0] < w[1]) {
+            // Already sorted and unique (the usual case): hash each row directly.
+            let mut row = Vec::with_capacity(queried_values_sorted_by_log_size.len());
+            prev_layer_hashes = Vec::with_capacity(query_positions.len());
+            for (idx, pos) in query_positions.iter().enumerate() {
+                row.clear();
+                row.extend(queried_values_sorted_by_log_size.iter().map(|col| col[idx]));
+                let mut hasher = H::default();
+                hasher.update_leaf(&row);
+                prev_layer_hashes.push((*pos, hasher.finalize()));
+            }
+        } else {
+            // Dedup the query positions and the associated queried values.
+            let mut positions_and_values: HashMap<usize, Vec<BaseField>> = Default::default();
+            for (idx, pos) in query_positions.iter().enumerate() {
+                let values = queried_values_sorted_by_log_size
+                    .iter()
+                    .map(|col_vals| col_vals[idx])
+                    .collect_vec();
+                match positions_and_values.entry(*pos) {
+                    // If we encounter `pos` for the first time, we insert the queried values.
+                    Entry::Vacant(entry) => {
+                        entry.insert(values);
+                    }
+                    // Otherwise, we check that the queried values are equal to what's already in the
+                    // map.
+                    Entry::Occupied(entry) => {
+                        let old_values = entry.get();
+                        assert_eq!(old_values, &values);
+                    }
                 }
             }
-        }
 
-        // Build the vector of pairs `(query_position, leaf_hash)`, sorted in ascending order by
-        // `query_position`. Note that the query positions are already deduplicated by the hash map.
-        let mut prev_layer_hashes: Vec<(usize, H::Hash)> = positions_and_values
-            .into_iter()
-            .sorted_by_key(|(pos, _)| *pos)
-            .map(|(pos, values)| {
-                let mut hasher = H::default();
-                hasher.update_leaf(&values);
-                (pos, hasher.finalize())
-            })
-            .collect();
+            // Build the vector of pairs `(query_position, leaf_hash)`, sorted in ascending order by
+            // `query_position`. Note that the query positions are already deduplicated by the hash map.
+            prev_layer_hashes = positions_and_values
+                .into_iter()
+                .sorted_by_key(|(pos, _)| *pos)
+                .map(|(pos, values)| {
+                    let mut hasher = H::default();
+                    hasher.update_leaf(&values);
+                    (pos, hasher.finalize())
+                })
+                .collect();
+        }
 
         let mut hash_witness = decommitment.hash_witness.into_iter();
         // Verify inner layers
         for _ in 0..self.height {
-            let mut curr_layer_hashes: Vec<(usize, H::Hash)> = vec![];
+            let mut curr_layer_hashes: Vec<(usize, H::Hash)> =
+                Vec::with_capacity(prev_layer_hashes.len());
             // Chunk the previous layer by siblings.
             for chunk in prev_layer_hashes.as_slice().chunk_by(|a, b| a.0 ^ 1 == b.0) {
                 // If `chunk` has length 1, we need to fetch the brother of `hash_0` from the

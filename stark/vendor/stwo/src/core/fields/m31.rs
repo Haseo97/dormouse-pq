@@ -56,7 +56,20 @@ impl M31 {
     /// assert_eq!(M31::reduce(val), M31::from(P - 19));
     /// ```
     pub const fn reduce(val: u64) -> Self {
-        Self((((((val >> MODULUS_BITS) + val + 1) >> MODULUS_BITS) + val) & (P as u64)) as u32)
+        Self(
+            ((((val >> MODULUS_BITS).wrapping_add(val).wrapping_add(1) >> MODULUS_BITS)
+                .wrapping_add(val))
+                & (P as u64)) as u32,
+        )
+    }
+
+    /// Returns `val % P` for ANY `u64` value (used for sums of unreduced products).
+    #[inline(always)]
+    pub const fn reduce_wide(val: u64) -> Self {
+        let p = P as u64;
+        let v = (val & p).wrapping_add(val >> 31); // < 2^31 + 2^33
+        let v = ((v & p).wrapping_add(v >> 31)) as u32; // < 2^31 + 8
+        Self(if v >= P { v.wrapping_sub(P) } else { v })
     }
 
     pub const fn from_u32_unchecked(arg: u32) -> Self {
@@ -79,7 +92,7 @@ impl Add for M31 {
     type Output = Self;
 
     fn add(self, rhs: Self) -> Self::Output {
-        Self::partial_reduce(self.0 + rhs.0)
+        Self::partial_reduce(self.0.wrapping_add(rhs.0))
     }
 }
 
@@ -87,7 +100,7 @@ impl Neg for M31 {
     type Output = Self;
 
     fn neg(self) -> Self::Output {
-        Self::partial_reduce(P - self.0)
+        Self::partial_reduce(P.wrapping_sub(self.0))
     }
 }
 
@@ -95,7 +108,7 @@ impl Sub for M31 {
     type Output = Self;
 
     fn sub(self, rhs: Self) -> Self::Output {
-        Self::partial_reduce(self.0 + P - rhs.0)
+        Self::partial_reduce(self.0.wrapping_add(P).wrapping_sub(rhs.0))
     }
 }
 
@@ -103,7 +116,7 @@ impl Mul for M31 {
     type Output = Self;
 
     fn mul(self, rhs: Self) -> Self::Output {
-        Self::reduce((self.0 as u64) * (rhs.0 as u64))
+        Self::reduce((self.0 as u64).wrapping_mul(rhs.0 as u64))
     }
 }
 

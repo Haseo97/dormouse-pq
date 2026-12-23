@@ -81,45 +81,29 @@ impl Sha512SeedComponent {
     }
 }
 
+/// Maps a bit value `x` to `1 - 2x`, so that XOR becomes multiplication (also for non-bit values).
 #[inline(always)]
-fn xor3(x: SecureField, y: SecureField, z: SecureField) -> SecureField {
-    let two = BaseField::from_u32_unchecked(2);
-    let four = BaseField::from_u32_unchecked(4);
-    let xy = x * y;
-    let yz = y * z;
-    let xz = x * z;
-    let xyz = xy * z;
-    (x + y + z) - (xy + yz + xz) * two + xyz * four
+fn sign(x: SecureField) -> SecureField {
+    SecureField::one() - (x + x)
 }
 
+/// `sum_{j<16} 2^j f(j)` by Horner doubling.
 #[inline(always)]
-fn xor2(x: SecureField, y: SecureField) -> SecureField {
-    let two = BaseField::from_u32_unchecked(2);
-    (x + y) - (x * y) * two
-}
-
-#[inline(always)]
-fn ch_bit(e: SecureField, f: SecureField, g: SecureField) -> SecureField {
-    let one = SecureField::one();
-    e * f + (one - e) * g
-}
-
-#[inline(always)]
-fn maj_bit(a: SecureField, b: SecureField, c: SecureField) -> SecureField {
-    let two = BaseField::from_u32_unchecked(2);
-    let ab = a * b;
-    ab + a * c + b * c - (ab * c) * two
-}
-
-#[inline(always)]
-fn pack_16_bits(bits: &[SecureField]) -> SecureField {
-    let mut acc = SecureField::zero();
-    let mut j = 0usize;
-    while j < 16 {
-        acc += bits[j] * BaseField::from_u32_unchecked(1u32 << j);
-        j += 1;
+fn pack_with(f: impl Fn(usize) -> SecureField) -> SecureField {
+    let mut acc = f(15);
+    let mut j = 15;
+    while j > 0 {
+        j -= 1;
+        acc = acc + acc + f(j);
     }
     acc
+}
+
+/// `sum_{j<16} 2^j (1 - f(j)) / 2`.
+#[inline(always)]
+fn unsign_pack(f: impl Fn(usize) -> SecureField) -> SecureField {
+    let all = SecureField::from(BaseField::from_u32_unchecked(65535));
+    (all - pack_with(f)) * BaseField::from_u32_unchecked(1 << 30)
 }
 
 #[inline(always)]
@@ -242,25 +226,18 @@ impl Component for Sha512SeedComponent {
         let is_round_d = denom_inv * is_round;
         let fin_d = denom_inv * fin;
 
+        let is_bit = |col: usize| {
+            let x = tr[col][0];
+            x * x - x
+        };
+
         // 1. bool (192): a -> act, e -> is_init + is_round, w -> is_round
-        for col in 0..64 {
-            let x = tr[col][0];
-            acc.accumulate(act_d * (x * x - x));
-        }
-        for col in 64..128 {
-            let x = tr[col][0];
-            acc.accumulate(act_e_d * (x * x - x));
-        }
-        for col in 128..192 {
-            let x = tr[col][0];
-            acc.accumulate(is_round_d * (x * x - x));
-        }
+        acc.accumulate_scaled(act_d, (0..64).map(is_bit));
+        acc.accumulate_scaled(act_e_d, (64..128).map(is_bit));
+        acc.accumulate_scaled(is_round_d, (128..192).map(is_bit));
 
         // 2. carrybool (32): act * (x^2 - x) for ca (204..216), ce (216..228), cw (228..236)
-        for col in 204..236 {
-            let x = tr[col][0];
-            acc.accumulate(act_d * (x * x - x));
-        }
+        acc.accumulate_scaled(act_d, (204..236).map(is_bit));
 
         // 3. link (12): al -> act, el -> is_init + is_round, wl -> is_round
         for l in 0..4 {
@@ -317,54 +294,45 @@ impl Component for Sha512SeedComponent {
 
         // Auxiliary degree-3 definitions with rho blinding (12 constraints: ss_w[4], s1e[4], s0a_maj[4])
         {
-            let mut s0_bits = [SecureField::zero(); 64];
-            let mut s1_bits = [SecureField::zero(); 64];
-            for i in 0..64 {
-                s0_bits[i] = if i + 7 < 64 {
-                    xor3(tr[128 + (i + 1) % 64][2], tr[128 + (i + 8) % 64][2], tr[128 + i + 7][2])
-                } else {
-                    xor2(tr[128 + (i + 1) % 64][2], tr[128 + (i + 8) % 64][2])
-                };
-                s1_bits[i] = if i + 6 < 64 {
-                    xor3(tr[128 + (i + 19) % 64][1], tr[128 + (i + 61) % 64][1], tr[128 + i + 6][1])
-                } else {
-                    xor2(tr[128 + (i + 19) % 64][1], tr[128 + (i + 61) % 64][1])
-                };
-            }
+            let w15: [SecureField; 64] = core::array::from_fn(|i| sign(tr[128 + i][2]));
+            let w2: [SecureField; 64] = core::array::from_fn(|i| sign(tr[128 + i][1]));
+            let s0 = |i: usize| {
+                let t = w15[(i + 1) % 64] * w15[(i + 8) % 64];
+                if i + 7 < 64 { t * w15[i + 7] } else { t }
+            };
+            let s1 = |i: usize| {
+                let t = w2[(i + 19) % 64] * w2[(i + 61) % 64];
+                if i + 6 < 64 { t * w2[i + 6] } else { t }
+            };
             for l in 0..4 {
-                let s1_l = pack_16_bits(&s1_bits[l * 16..(l + 1) * 16]);
-                let s0_l = pack_16_bits(&s0_bits[l * 16..(l + 1) * 16]);
+                let s1_l = unsign_pack(|j| s1(l * 16 + j));
+                let s0_l = unsign_pack(|j| s0(l * 16 + j));
                 acc.accumulate(denom_inv * (ss_w[l] - s1_l - s0_l - not_sched * rho_ssw[l]));
             }
         }
         {
-            let mut big_s1_bits = [SecureField::zero(); 64];
-            for i in 0..64 {
-                big_s1_bits[i] = xor3(
-                    tr[64 + (i + 14) % 64][1],
-                    tr[64 + (i + 18) % 64][1],
-                    tr[64 + (i + 41) % 64][1],
-                );
-            }
+            let e1: [SecureField; 64] = core::array::from_fn(|i| sign(tr[64 + i][1]));
             for l in 0..4 {
-                let s1_l = pack_16_bits(&big_s1_bits[l * 16..(l + 1) * 16]);
+                let s1_l = unsign_pack(|j| {
+                    let i = l * 16 + j;
+                    e1[(i + 14) % 64] * e1[(i + 18) % 64] * e1[(i + 41) % 64]
+                });
                 acc.accumulate(denom_inv * (s1e[l] - s1_l - not_round * rho_s1e[l]));
             }
         }
         {
-            let mut big_s0_bits = [SecureField::zero(); 64];
-            let mut maj_bits = [SecureField::zero(); 64];
-            for i in 0..64 {
-                big_s0_bits[i] = xor3(
-                    tr[(i + 28) % 64][1],
-                    tr[(i + 34) % 64][1],
-                    tr[(i + 39) % 64][1],
-                );
-                maj_bits[i] = maj_bit(tr[i][1], tr[i][2], tr[i][3]);
-            }
+            let a1: [SecureField; 64] = core::array::from_fn(|i| sign(tr[i][1]));
             for l in 0..4 {
-                let s0_l = pack_16_bits(&big_s0_bits[l * 16..(l + 1) * 16]);
-                let maj_l = pack_16_bits(&maj_bits[l * 16..(l + 1) * 16]);
+                let s0_l = unsign_pack(|j| {
+                    let i = l * 16 + j;
+                    a1[(i + 28) % 64] * a1[(i + 34) % 64] * a1[(i + 39) % 64]
+                });
+                let maj_l = pack_with(|j| {
+                    let i = l * 16 + j;
+                    let (a, b, c) = (tr[i][1], tr[i][2], tr[i][3]);
+                    let ab = a * b;
+                    ab + c * (a + b - ab - ab)
+                });
                 acc.accumulate(denom_inv * (s0a_maj[l] - s0_l - maj_l - not_round * rho_s0a[l]));
             }
         }
@@ -377,12 +345,12 @@ impl Component for Sha512SeedComponent {
         }
 
         // Precompute T1 limbs
-        let mut ch_bits = [SecureField::zero(); 64];
-        for i in 0..64 {
-            ch_bits[i] = ch_bit(tr[64 + i][1], tr[64 + i][2], tr[64 + i][3]);
-        }
         let t1_limbs: [SecureField; 4] = core::array::from_fn(|l| {
-            let ch_l = pack_16_bits(&ch_bits[l * 16..(l + 1) * 16]);
+            let ch_l = pack_with(|j| {
+                let i = 64 + l * 16 + j;
+                let (e, f, g) = (tr[i][1], tr[i][2], tr[i][3]);
+                g + e * (f - g)
+            });
             tr[196 + l][1] + s1e[l] + ch_l + k[l] + tr[200 + l][0]
         });
 
