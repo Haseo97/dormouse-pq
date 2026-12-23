@@ -27,6 +27,7 @@ import {
   formatStroopsToXlm,
   parseSimSuccess,
 } from "./simParser.ts";
+import { assembleContractTx, signContractTx } from "./submitTx.ts";
 
 export { TESTNET_TX_CPU_LIMIT, formatStroopsToXlm, parseSimSuccess };
 
@@ -130,6 +131,7 @@ export interface SubmitOutcome {
   feePayerPublicKey?: string;
   cpuInstructions?: number;
   estimatedFeeStroops?: number;
+  feeBump?: boolean;
   error?: MappedRecoveryError;
 }
 
@@ -554,10 +556,10 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
     }
 
     const simParsed = parseSimSuccess(sim);
-    const assembled = rpc.assembleTransaction(tx, sim).build();
-    assembled.sign(feePayer);
+    const assembled = assembleContractTx(tx, sim);
+    const signed = signContractTx(assembled, feePayer);
 
-    const sent = await server.sendTransaction(assembled);
+    const sent = await server.sendTransaction(signed);
     if (sent.status === "ERROR") {
       return {
         ok: false,
@@ -588,7 +590,8 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
       ledger: finalRes.ledger,
       feePayerPublicKey: feePayer.publicKey(),
       cpuInstructions: simParsed.cpuInstructions,
-      estimatedFeeStroops: simParsed.estimatedTotalFeeStroops,
+      estimatedFeeStroops: Number(signed.fee),
+      feeBump: assembled.needsFeeBump,
     };
   } catch (err) {
     return {
@@ -639,8 +642,7 @@ export async function simulateStarkRegisterRecovery(
       };
     }
     const parsed = parseSimSuccess(sim);
-    const assembled = rpc.assembleTransaction(tx, sim).build();
-    const txXdrBytes = assembled.toEnvelope().toXDR().length;
+    const txXdrBytes = assembleContractTx(tx, sim).tx.toEnvelope().toXDR().length;
     return {
       ...parsed,
       txXdrBytes,

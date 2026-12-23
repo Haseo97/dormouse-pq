@@ -1182,6 +1182,12 @@ export default function App() {
                         CPU: {submitResult.cpuInstructions?.toLocaleString()} insns · Fee payer:{" "}
                         {shortMiddle(submitResult.feePayerPublicKey || "", 6, 6)}
                       </div>
+                      {submitResult.feeBump && (
+                        <div>
+                          Sent with a fee bump: the declared fee was above the 429.5 XLM that a plain
+                          transaction can hold.
+                        </div>
+                      )}
                       <div className="record-actions">
                         <button
                           type="button"
