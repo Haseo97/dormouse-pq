@@ -315,8 +315,8 @@ test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 6 STARK e
       "STARK Verifier WASM code",
       "STARK Recovery instance",
       "STARK Recovery WASM code",
-      "STARK Binding (GB6IQLAZ...)",
-      "STARK Nonce (GB6IQLAZ...)",
+      "STARK Binding (GA5TNKXP...)",
+      "STARK Nonce (GA5TNKXP...)",
     ]
   );
 });

@@ -47,5 +47,5 @@ jobs:
           cargo rustc --manifest-path stark/verifier/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
           cargo rustc --manifest-path stark/recovery/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
           sha256sum stark/target/wasm32v1-none/release/stark_verifier.wasm stark/target/wasm32v1-none/release/stark_recovery.wasm
-          echo "Deployed Testnet verifier (stellar contract build optimized): 761edddc15f40b9e737a2167f4883ea9102cfd515536efbbd2345f2146f213fe"
+          echo "Deployed Testnet verifier (stellar contract build optimized): 215c7ba0fb4b10d4d4da358888b8b4b665102efe81e872dbc68d07777835c473"
           echo "Deployed Testnet recovery (stellar contract build optimized): 0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60"

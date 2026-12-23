@@ -39,15 +39,15 @@ export const GCL44XS7_ACCOUNT =
   "GCL44XS7Q3CBZ4VVEVM4KWDRAZ4QRTQYGZFIYU52LOPLPUGPKOJ35G63";
 
 export const STARK_VERIFIER_CONTRACT =
-  "CC6K2QPFWI7KSQR5RKSDYSWFBLR5GJLNGWC6V2O2EVTG7O4S2KSVOKYK";
+  "CDXIXI3DD5D722D3DZTE275J73F5MONCDV5Y6HRISYNQHWVY6RKEYD53";
 export const STARK_VERIFIER_WASM_HASH =
-  "761edddc15f40b9e737a2167f4883ea9102cfd515536efbbd2345f2146f213fe";
+  "215c7ba0fb4b10d4d4da358888b8b4b665102efe81e872dbc68d07777835c473";
 export const STARK_RECOVERY_CONTRACT =
-  "CBQXTUXBXSJFNXEQ2LKGCSDNA3SCEOQUTBMLHYL4ONQRMFOYBXEJLUYE";
+  "CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI";
 export const STARK_RECOVERY_WASM_HASH =
   "0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60";
 export const STARK_RECORDED_ACCOUNT =
-  "GB6IQLAZVBNQGZE6B44N6NZQ3FHZ7VTXNXDNVW2KFK2R7WXPKSUWJPCQ";
+  "GA5TNKXPDUK2S4H26X4UCQEFPRCHLPCAHBVHB3PSHS5476WXY5LXHZLQ";
 
 const SECONDS_PER_LEDGER = 5;
 const FALLBACK_EXTEND_TO = 120_000;
@@ -231,7 +231,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "STARK Binding (GB6IQLAZ...)",
+      name: "STARK Binding (GA5TNKXP...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -245,7 +245,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "STARK Nonce (GB6IQLAZ...)",
+      name: "STARK Nonce (GA5TNKXP...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -505,12 +505,12 @@ function printUsage() {
       "   9. Pin record                  (GDAYWOPT...)",
       "  10. Recorded Binding            (GCL44XS7...)",
       "  11. Recorded Nonce              (GCL44XS7...)",
-      "  12. STARK Verifier instance     (CC6K2...OKYK)",
-      "  13. STARK Verifier WASM code    (761ed...13fe)",
-      "  14. STARK Recovery instance     (CBQXT...LUYE)",
+      "  12. STARK Verifier instance     (CDXIX...YD53)",
+      "  13. STARK Verifier WASM code    (215c7...c473)",
+      "  14. STARK Recovery instance     (CCVH7...XPUI)",
       "  15. STARK Recovery WASM code    (0fb1d...4f60)",
-      "  16. STARK Binding               (GB6IQLAZ...)",
-      "  17. STARK Nonce                 (GB6IQLAZ...)",
+      "  16. STARK Binding               (GA5TNKXP...)",
+      "  17. STARK Nonce                 (GA5TNKXP...)",
     ].join("\n")
   );
 }
