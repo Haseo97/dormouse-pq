@@ -170,7 +170,7 @@ The local rows use one fixed proof. The two live transactions use different acco
 | **Local proving time (Ryzen 5 6600H)** | `338.8–420.6 s` (~5.6–7.0 min, Docker + ~9.8 GiB RAM) | `1.06 s` live, `1.41–1.73 s` for 10 fresh proofs (`0.73–0.94 s` in the section 3.2 runs); no Docker; `~166 MiB` peak RAM |
 | **What it reveals on-chain** | Public key (`G...`), new ML-DSA-44 key, 196 B journal (scalar stays hidden) | Public key (`G...`), new ML-DSA-44 key, 196 B journal, **and the Ed25519 private scalar** |
 | **Cryptographic assumptions** | BN254 elliptic-curve pairings (vulnerable to Shor's algorithm) + RISC Zero STARK + SHA-512 + CAP-87 ML-DSA-44 | Hash-based S-two circle FRI over M31 (Keccak-256 Merkle & Fiat-Shamir) + SHA-512 + CAP-87 ML-DSA-44 (no BN254 pairing; unreviewed blinding & rough Johnson count) |
-| **Recovery Pin coverage** | Covered by `RecoveryPinContract` (`CCXK2…WFZD`) | **Not covered** (Recovery Pin reads Registry v2) |
+| **Recovery Pin coverage** | Covered by `RecoveryPinContract` (`CCXK2…WFZD`) | Covered by a second instance of the same WASM (`CD4TZ…FEJO`, section 5.4) |
 
 ---
 
@@ -197,7 +197,7 @@ State before the upload (ledger `6,399,835`, `2026-12-23`): `live_soroban_state_
 
 - Fees are not directly comparable with the earlier deployment: the network rent price (`write_fee_1kb`) fell from `4,880` to `1,425` stroops/KB between the two.
 - CPU values are the instructions declared in each transaction. For transaction 4, the network metered `125,558,880` instructions.
-- All 6 STARK entries were verified via RPC `getLedgerEntries`: 5 entries at `liveUntilLedgerSeq = 7,083,270` and the recovery code at `7,083,373`, beyond the `2027-01-31` target ledger `7,083,268`.
+- The 6 entries of this deployment were verified via RPC `getLedgerEntries`: 5 entries at `liveUntilLedgerSeq = 7,083,270` and the recovery code at `7,083,373`, beyond the `2027-01-31` target ledger `7,083,268`.
 - Live `verify_bound_signature` simulation on `GA5TNKXP…HZLQ`: valid -> `true` (`2,341,976` CPU), 1-byte tampered -> `HostError: Error(Crypto, InvalidInput)`.
 - Live attack simulations on `CCVH7R24…XPUI` (0 submits): `8/8` matched (`#10`, `#13`, `#9`, `#11`, `#12`, `#2` tampered proof, `#2` unclamped scalar, CAP-87 trap).
 - 10 fresh proofs (`80,684`–`86,316 B`) accepted by simulation, and 20 proofs with one flipped byte rejected with `#2`.
@@ -222,19 +222,58 @@ These contracts stay on Testnet, but their TTL will not be extended again.
 | 8 | Extend TTL: recovery code (`liveUntil=7,083,373`) | `6,390,209` | `23.2346 XLM` | [`d035a824…426c`](https://stellar.expert/explorer/testnet/tx/d035a8245dd8d0777cf50f05090107e3f6e55d0136e561e7a6c769c92b6c426c) |
 | 9 | Extend TTL: recovery instance + live binding & nonce (`liveUntil=7,083,374`) | `6,390,210` | `0.5116 XLM` | [`95821985…321f`](https://stellar.expert/explorer/testnet/tx/95821985b4636100cb8e31bc56e1fbd0b7cf09c984f0f9c61f1ff3bd0b0f321f) |
 
+### 5.4 Recovery Pin on the STARK Path
+`RecoveryPinContract` takes a registry address in its constructor and reads it through `get_binding`. `StarkRecoveryContract` has the same `get_binding` and the same six `RecoveryRecord` fields, so the pin WASM already on Testnet covers the STARK path as a second instance. No contract code changed and no WASM was uploaded.
+
+- STARK pin instance: `CD4TZC7GGGARIY375W26W3HEHRBHZZJU5EYTRZA7MUCPNTIJMKBIFEJO` (WASM `8,278 B`, SHA-256 `d125fbad6ad779c3f5fadc01726b20c13d8140f131cc09d4b54d70acfa8d1a63`), `get_registry() = CCVH7R24…XPUI`
+- The Registry v2 pin (`CCXK2NKJ…WFZD`) is unchanged. The two instances are independent: a pin for one registry does not affect the other.
+
+**Why it matters here:** re-binding on the STARK path needs a new proof from the seed, and the revealed scalar is not enough. The pin covers a seed that leaks later, or a flaw in the unreviewed verifier.
+
+**Transactions (`2026-12-23`, total `0.2664457 XLM`):**
+
+| # | Operation | Ledger | CPU | Simulated Fee (stroops) | Actual Fee (stroops) | TX Hash |
+|---|---|---:|---:|---:|---:|---|
+| 1 | Deploy the STARK pin instance (existing WASM hash) | `6,400,360` | `853,118` | `39,575` | `30,708` | [`e5661f83…3c60`](https://stellar.expert/explorer/testnet/tx/e5661f8388cc27a6ada28ac1a8e61f184fa0b90075a8e8140e7586c832863c60) |
+| 2 | `pin` the recorded account (`GA5TNKXP…`) | `6,400,368` | `1,188,976` | `55,670` | `44,741` | [`081a209c…412d`](https://stellar.expert/explorer/testnet/tx/081a209cf521eb36c1f7ceb66794bea27a283acf0e421b4ccf5f6adadad2412d) |
+| 3 | Re-bind demo: owner `register_recovery` (nonce `0`) | `6,400,379` | `129,384,723` | `584,543` | `518,767` | [`33e5058f…20b2`](https://stellar.expert/explorer/testnet/tx/33e5058f9203df5f4b82340329e1d5858b64fae7fe359711f5b5fe26d90620b2) |
+| 4 | Re-bind demo: `pin` | `6,400,382` | `1,188,976` | `55,670` | `44,741` | [`881637a3…85e9`](https://stellar.expert/explorer/testnet/tx/881637a30ff90a0430cd4aec151d614bfe95c947198fa3a5dafa5635171685e9) |
+| 5 | Re-bind demo: second `register_recovery` (nonce `1`) | `6,400,389` | `128,703,884` | `259,832` | `236,292` | [`49a9d1d4…2d6b`](https://stellar.expert/explorer/testnet/tx/49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b) |
+| 6 | Extend TTL of the 5 new entries (`liveUntil=7,083,270`) | `6,400,402` | `0` | `2,062,052` | `1,789,208` | [`4f89cd52…248b`](https://stellar.expert/explorer/testnet/tx/4f89cd523c5cd588098b4e08be963dc4fdbe9c2dec36b034db3569922147248b) |
+
+**Recorded account (`GA5TNKXP…HZLQ`), by simulation:** `status` = `Pinned`; `verify_pinned_signature` returns `true` (`2,982,421` CPU) and rejects a signature with 1 changed byte (`Error(Crypto, InvalidInput)`); a second `pin` returns `#3`; `pin` for an account without a STARK binding returns `#2`.
+
+**Live re-bind demo: the seed leaks, and someone binds their own key.** We played both sides with one disposable account, `GAQ5IO2WLHVAJQKUINPYAHFZLFNQOAOLZZWTOXIGCRXVYHYJDILPAJPF`, using one seed and two different ML-DSA-44 keys.
+
+| Step | Transaction | Result |
+|---|---|---|
+| 1. Owner binds key 1 (nonce `0`) | [`33e5058f…20b2`](https://stellar.expert/explorer/testnet/tx/33e5058f9203df5f4b82340329e1d5858b64fae7fe359711f5b5fe26d90620b2) | Registry holds key hash `fe18630f…3d9e` |
+| 2. Account is pinned | [`881637a3…85e9`](https://stellar.expert/explorer/testnet/tx/881637a30ff90a0430cd4aec151d614bfe95c947198fa3a5dafa5635171685e9) | Pin `status` = `Pinned`; the owner's signature returns `true` through the pin |
+| 3. Someone with the same seed binds key 2 (nonce `1`) | [`49a9d1d4…2d6b`](https://stellar.expert/explorer/testnet/tx/49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b) | Registry accepts it and now holds key hash `a9730eb8…d6e9` |
+| 4. Registry `verify_bound_signature`, key 2 | simulation | `true` |
+| 5. Pin `status` | simulation | `Rebound` |
+| 6. Pin `verify_pinned_signature`, key 2 | simulation | rejected with `#6` |
+| 7. Pin `verify_pinned_signature`, key 1 | simulation | rejected with `#6` |
+
+**Limits:**
+- Row 7 is a known limit: after a re-bind the original key is refused too, because the pin requires the original nonce-0 record.
+- The pin protects only apps that verify through it. The registry still accepts the new key.
+- Anyone who already has the seed can bind first, before the owner. A pin made after that holds their key, not the owner's.
+
 ---
 
 ## 6. How to Rerun All Tests
 
 ```bash
-# 1. Contract tests (21 tests: happy path, #6-#13 pre-checks, forged Attack #1 & #12 -> #2,
+# 1. Contract tests (22 tests: happy path, #6-#13 pre-checks, forged Attack #1 & #12 -> #2,
 #    legacy k96_b6_q13_p18 proof -> #2, 200 random 1-byte proof flips seed 0x5eed1b2220260001 -> #2,
-#    and real 2-contract WASM benchmark when WASMs exist) + 65 stwo tests + 9 doc-tests
+#    real 2-contract WASM benchmark and Recovery Pin WASM test when WASMs exist) + 65 stwo tests + 9 doc-tests
 cargo test --manifest-path stark/Cargo.toml -- --nocapture
 
-# Optional: build both WASMs first and enforce real-WASM benchmarking
+# Optional: build both WASMs, fetch the deployed Recovery Pin WASM, and enforce the real-WASM tests
 stellar contract build --manifest-path stark/verifier/Cargo.toml --out-dir stark/target/wasm-out
 stellar contract build --manifest-path stark/recovery/Cargo.toml --out-dir stark/target/wasm-out
+stellar contract fetch --id CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD --network testnet --out-file stark/target/wasm-out/recovery_pin.wasm
 STARK_REQUIRE_WASM=1 cargo test --manifest-path stark/Cargo.toml -- --nocapture
 
 # 2. Prover & seed-hiding tests (B.1 exact Lagrange 260/260, B.2/B.3 full M31 ranks,
@@ -247,7 +286,7 @@ node scripts/prove-recovery.mjs --stark --random-demo --out my-stark-bundle.json
 # 4. Run full offline suite including STARK contract & prover checks
 ./check.sh --with-stark
 
-# 5. Verify all 36 live Testnet claims (including STARK contracts, config, tx, nonces, and TTLs)
+# 5. Verify all 51 live Testnet claims (including STARK contracts, config, tx, nonces, pins, and TTLs)
 cd scripts && npm ci && npm run verify
 ```
 
