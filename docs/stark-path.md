@@ -15,7 +15,7 @@ The `stark/` prototype runs side-by-side with Registry v2 on Stellar Testnet (Pr
   - Identical proof-of-possession check via Soroban's native CAP-87 host function `env.crypto().ml_dsa_44_verify` under FIPS 204 context `b"stellar-pq-recovery-v1"`.
   - Identical storage schema (`Binding`, `Nonce`, `TotalBindings`), read endpoints (`get_binding`, `get_binding_by_g`, `get_nonce`, `get_total_bindings`, `compute_challenge`, `verify_bound_signature`), and typed error codes (`#1`–`#13`).
 - **What differs:**
-  - The BN254 Groth16 verifier is replaced by `StarkVerifierContract` (`stark/verifier/`), a pure Soroban WASM contract (`111,779 B`, `0` floating-point instructions, single production export `verify_full`) that directly verifies an **S-two Circle STARK** proof (circle FRI over the Mersenne prime field `M31` with `QM31` extension challenges).
+  - The BN254 Groth16 verifier is replaced by `StarkVerifierContract` (`stark/verifier/`), a pure Soroban WASM contract (`115,020 B`, `0` floating-point instructions, single production export `verify_full`) that directly verifies an **S-two Circle STARK** proof (circle FRI over the Mersenne prime field `M31` with `QM31` extension challenges).
   - **Hash functions (from `stark/verifier/src/soroban_keccak.rs`):**
     - Merkle commitments: **Keccak-256** (`SorobanKeccakHasher` calling Soroban host `env.crypto().keccak256`, byte-for-byte identical to S-two's `Keccak256MerkleHasher`).
     - Fiat-Shamir channel and grinding: **Keccak-256** (`SorobanKeccakChannel` calling Soroban host `env.crypto().keccak256`, byte-for-byte identical to S-two's `Keccak256Channel`, PoW prefix `0x12345678`).
@@ -82,6 +82,8 @@ S-two's built-in formula (`log_blowup * n_queries + pow_bits`) relies on an up-t
 | 2-contract WASM TX XDR (run0) | `57,708 B` (`43.7%`) | `93,724 B` (`71.0%`) | **`86,076 B` (`65.2%`)** | `132,096 B` |
 | B.1–B.5 seed-hiding (rank & swap) | Full rank, swap `true` | Full rank, swap `true` | **Full rank, swap `true`** | — |
 
+These numbers were measured before the verifier optimization described in section 3.5.
+
 **Selection rationale:** Both candidates fit within all four Soroban limits and stayed below 80% on both CPU and TX size. `j96_b8_q22_p16` used **12.86% fewer CPU instructions** than `j96_b6_q29_p18` (exceeding the 5% tiebreak threshold), produced smaller transactions (`~86–89 KB` vs `~94–96 KB`), gave a higher Johnson-regime count (`~99.1` vs `~98.5` bits), and left wider rank margins in B.2/B.3 (`22` vs `29` queries).
 
 ### 3.3 S-two Whitepaper Caveat (Commit `d5a6afa9`)
@@ -92,7 +94,9 @@ In the pinned upstream S-two repository (`starkware-libs/stwo`, commit `d5a6afa9
 > `- Current release details differ from some idealized protocol choices (Merkle layout/query sampling; quotient style), and list-decoding-regime proof coverage is flagged as incomplete for that variant. [Circle FRI implementation subsection, Circle NIROP implementation subsection]` *(line 163)*
 
 ### 3.4 Vendored S-two Pin & Modified Files
-`stark/vendor/` vendors `stwo` and `constraint-framework` at commit `d5a6afa9be3bea86032156401d37c079ddd3204d` with `6` modified files (removing prover/std-only gates and adapting imports for `no_std` Soroban WASM compilation):
+`stark/vendor/` vendors `stwo` and `constraint-framework` at commit `d5a6afa9be3bea86032156401d37c079ddd3204d` with `15` modified files and `1` added file.
+
+Modified for `no_std` Soroban WASM builds (removing prover/std-only gates and adapting imports):
 1. `stark/vendor/constraint-framework/Cargo.toml`
 2. `stark/vendor/stwo/Cargo.toml`
 3. `stark/vendor/stwo/src/core/channel/mod.rs`
@@ -100,18 +104,70 @@ In the pinned upstream S-two repository (`starkware-libs/stwo`, commit `d5a6afa9
 5. `stark/vendor/stwo/src/core/vcs/utils.rs`
 6. `stark/vendor/stwo/src/core/vcs_lifted/mod.rs`
 
+Modified for speed (section 3.5):
+
+7. `stark/vendor/stwo/src/core/fields/m31.rs`
+8. `stark/vendor/stwo/src/core/fields/cm31.rs`
+9. `stark/vendor/stwo/src/core/fields/qm31.rs`
+10. `stark/vendor/stwo/src/core/circle.rs`
+11. `stark/vendor/stwo/src/core/fri.rs`
+12. `stark/vendor/stwo/src/core/pcs/quotients.rs`
+13. `stark/vendor/stwo/src/core/air/accumulation.rs`
+14. `stark/vendor/stwo/src/core/vcs_lifted/verifier.rs`
+15. `stark/vendor/stwo/src/core/mod.rs` (registers the test module below)
+
+Added for speed: `stark/vendor/stwo/src/core/fast_path_tests.rs` (tests that compare the faster code with reference formulas).
+
+### 3.5 Verifier CPU Optimization
+The verifier was rewritten to do the same checks with less arithmetic.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Local real-WASM `register_recovery` CPU | `245,006,804` | `121,688,779` (`-50.33%`) |
+| Local real-WASM memory | `4,080,740 B` | `3,821,605 B` (`-6.35%`) |
+| Live `register_recovery` CPU | `260,175,069` (`65.0%` of 400M) | `130,601,560` (`32.7%` of 400M) |
+| `stark_verifier.wasm` | `111,779 B` | `115,020 B` |
+
+The local rows use one fixed proof. The two live transactions use different accounts and proofs, and CPU varies a little with the proof.
+
+**What changed:**
+- Sums of products in `M31`, `CM31` and `QM31` are reduced once instead of after every product.
+- Circle points come from a table computed at compile time.
+- FRI folds by 4 use direct formulas.
+- FRI answers are grouped by sample point, so terms that do not depend on the query are computed one time.
+- The SHA-512 bit constraints (XOR, Ch, Maj, bit packing) use equivalent, cheaper formulas.
+- Proof values are decoded in bulk, and Merkle leaves are hashed directly when query positions are already sorted.
+
+**What did not change:** the proof format, the parameters (`j96_b8_q22_p16`), the prover, the checks, and the error codes.
+
+**How it was checked:**
+- 5 `fast_path_tests` compare the new code with reference formulas on edge and pseudo-random inputs.
+- The contract tests pass, including 200 random one-byte proof flips, forged attacks #1 and #12, and the legacy `k96_b6_q13_p18` proof (all rejected).
+- On Testnet, by simulation against the deployed contracts: 10 fresh proofs accepted (`127,509,565`–`132,930,311` CPU) and 20 proofs with one flipped byte, spread over the whole proof, rejected with `#2`.
+
+**Compiler setting for `stark-verifier` (`opt-level`):**
+
+| Setting | Verifier WASM | Fits 131,072 B | Local CPU |
+|---|---:|---|---:|
+| `"z"` (selected) | `115,020 B` | yes | `121,688,779` |
+| `"s"` | `136,437 B` | no | not measured |
+| `2` | `155,460 B` | no | not measured |
+| `3` | `172,507 B` | no | not measured |
+
+**Limit:** this rewrites arithmetic in the vendored verifier and has not been independently reviewed.
+
 ---
 
 ## 4. Groth16 Path (Registry v2) vs. STARK Path Comparison
 
 | Dimension | Registry v2 (Groth16 / BN254) | STARK Path (`StarkRecoveryContract`) |
 |---|---|---|
-| **Contract ID (Testnet)** | `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V` | `CBQXTUXBXSJFNXEQ2LKGCSDNA3SCEOQUTBMLHYL4ONQRMFOYBXEJLUYE` |
-| **Verifier Contract (Testnet)** | `CAE74CV54FAAL5HQE3IN3WL4CSJ74KTJLDXZMQAOMBWMZB3PQSK3CFRM` | `CC6K2QPFWI7KSQR5RKSDYSWFBLR5GJLNGWC6V2O2EVTG7O4S2KSVOKYK` |
-| **Live `register_recovery` CPU** | `37,154,252` (`9.3%` of 400M) | `260,175,069` (`65.0%` of 400M) |
-| **Live `register_recovery` TX size** | `~4.4 KB` (`260 B` seal + journal + ML-DSA key/sig) | `88,484 B` (`67.0%` of 132,096 B; `83,852 B` proof) |
-| **Live `register_recovery` fee** | `963,404` stroops (`0.09634 XLM`, TX `2b7fc90c…`) / `1,818,519` stroops (`0.18185 XLM`, TX `9da37439…`) | `1,186,013` stroops (`0.11860 XLM`, TX `187fbbd0…`) |
-| **Local proving time (Ryzen 5 6600H)** | `338.8–420.6 s` (~5.6–7.0 min, Docker + ~9.8 GiB RAM) | `0.73–0.94 s` (`0.84 s` live; no Docker; `~168 MiB` peak RAM) |
+| **Contract ID (Testnet)** | `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V` | `CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI` |
+| **Verifier Contract (Testnet)** | `CAE74CV54FAAL5HQE3IN3WL4CSJ74KTJLDXZMQAOMBWMZB3PQSK3CFRM` | `CDXIXI3DD5D722D3DZTE275J73F5MONCDV5Y6HRISYNQHWVY6RKEYD53` |
+| **Live `register_recovery` CPU** | `37,154,252` (`9.3%` of 400M) | `130,601,560` (`32.7%` of 400M) |
+| **Live `register_recovery` TX size** | `~4.4 KB` (`260 B` seal + journal + ML-DSA key/sig) | `88,292 B` (`66.8%` of 132,096 B; `83,660 B` proof) |
+| **Live `register_recovery` fee** | `963,404` stroops (`0.09634 XLM`, TX `2b7fc90c…`) / `1,818,519` stroops (`0.18185 XLM`, TX `9da37439…`) | `510,723` stroops (`0.05107 XLM`, TX `ec49c4c0…`) |
+| **Local proving time (Ryzen 5 6600H)** | `338.8–420.6 s` (~5.6–7.0 min, Docker + ~9.8 GiB RAM) | `1.06 s` live, `1.41–1.73 s` for 10 fresh proofs (`0.73–0.94 s` in the section 3.2 runs); no Docker; `~166 MiB` peak RAM |
 | **What it reveals on-chain** | Public key (`G...`), new ML-DSA-44 key, 196 B journal (scalar stays hidden) | Public key (`G...`), new ML-DSA-44 key, 196 B journal, **and the Ed25519 private scalar** |
 | **Cryptographic assumptions** | BN254 elliptic-curve pairings (vulnerable to Shor's algorithm) + RISC Zero STARK + SHA-512 + CAP-87 ML-DSA-44 | Hash-based S-two circle FRI over M31 (Keccak-256 Merkle & Fiat-Shamir) + SHA-512 + CAP-87 ML-DSA-44 (no BN254 pairing; unreviewed blinding & rough Johnson count) |
 | **Recovery Pin coverage** | Covered by `RecoveryPinContract` (`CCXK2…WFZD`) | **Not covered** (Recovery Pin reads Registry v2) |
@@ -121,31 +177,50 @@ In the pinned upstream S-two repository (`starkware-libs/stwo`, commit `d5a6afa9
 ## 5. Checkpoint 1, 1b, and 2 Measurements & Testnet Transactions
 
 ### 5.1 Deployed Contracts & On-Chain Config (Stellar Testnet, Protocol 30)
-- `StarkVerifierContract`: `CC6K2QPFWI7KSQR5RKSDYSWFBLR5GJLNGWC6V2O2EVTG7O4S2KSVOKYK` (WASM `111,779 B`, SHA-256 `761edddc15f40b9e737a2167f4883ea9102cfd515536efbbd2345f2146f213fe`)
-- `StarkRecoveryContract`: `CBQXTUXBXSJFNXEQ2LKGCSDNA3SCEOQUTBMLHYL4ONQRMFOYBXEJLUYE` (WASM `15,435 B`, SHA-256 `0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60`)
-  - `get_config()`: `verifier = CC6K2QPF…OKYK`, `network_id = cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472`, `registry_id = e07ace9c990453ef11a2e5b1811e3bbac44f9bb7ef195de7e056bd0d8dfdb875`
+- `StarkVerifierContract`: `CDXIXI3DD5D722D3DZTE275J73F5MONCDV5Y6HRISYNQHWVY6RKEYD53` (WASM `115,020 B`, SHA-256 `215c7ba0fb4b10d4d4da358888b8b4b665102efe81e872dbc68d07777835c473`)
+- `StarkRecoveryContract`: `CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI` (WASM `15,435 B`, SHA-256 `0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60`, same WASM as the earlier deployment)
+  - `get_config()`: `verifier = CDXIXI3D…YD53`, `network_id = cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472`, `registry_id = 5196f696bc757e4f18b1b88d54591618c5439bd1654a41ca8583fd2a7949476c`
 - Deployer (`stark-sim-tmp`): `GAUYSOC4JFVS4LUWTYEMUCJQYICBM3BAOWOVCPHCH62KCCWV3LM73FCH`
-- Disposable live recovery account (nonce `1`): `GB6IQLAZVBNQGZE6B44N6NZQ3FHZ7VTXNXDNVW2KFK2R7WXPKSUWJPCQ`
-- Unspent demo bundle (`demo/stark-demo-bundle.json`, nonce `0`): `GDOO5GGZSW2CNJ4SCBJKRQPSTPYWJG2RQR7FFHHKJCZXWH7OPYJL4QQY`
+- Disposable live recovery account (nonce `1`): `GA5TNKXPDUK2S4H26X4UCQEFPRCHLPCAHBVHB3PSHS5476WXY5LXHZLQ`
+- Unspent demo bundle (`demo/stark-demo-bundle.json`, nonce `0`): `GARSZPKGGWLLCSBEG3XV5J3MY5DTVCNZZGIJS2WTFA7OXI36Z5S33GUX`
 
-### 5.2 Complete Testnet Transaction Log (Total Real Spend: `291.2880195 XLM`)
-State at deploy time (ledger `6,390,138`, `2026-12-22T21:19:09Z`): `live_soroban_state_size_avg = 7,293,038,672` B, `write_fee_1kb = 4,880` stroops/KB (`fee_write1_kb = 437` stroops/KB).
+### 5.2 Testnet Transaction Log (Total Real Spend: `78.2531418 XLM`)
+State before the upload (ledger `6,399,835`, `2026-12-23`): `live_soroban_state_size_avg = 7,506,287,248` B, `write_fee_1kb = 1,425` stroops/KB (`fee_write1_kb = 437` stroops/KB).
 
 | # | Operation | Ledger | CPU | Simulated Fee | Actual Fee | TX Hash |
 |---|---|---:|---:|---:|---:|---|
-| 1 | Upload `stark_verifier.wasm` | `6,390,146` | `95,075,393` | `52.6416 XLM` | `45.8239 XLM` | [`f3504c91…4b3e`](https://stellar.expert/explorer/testnet/tx/f3504c91ae398a3bd9ead7622f1c719941b647534f5915a3cda9b70bd7f44b3e) |
-| 2 | Deploy `StarkVerifierContract` | `6,390,148` | `658,193` | `~0.0085 XLM` | `0.0054 XLM` | [`9a2137de…8a71`](https://stellar.expert/explorer/testnet/tx/9a2137de5991955ab6824b1e73897215a5d7333082dd69d8ad5a6ab181388a71) |
-| 3 | Upload `stark_recovery.wasm` | `6,390,150` | `14,083,080` | `5.6418 XLM` | `4.9109 XLM` | [`8554f16d…f6a9`](https://stellar.expert/explorer/testnet/tx/8554f16d450932437e35e718815c82980583b9f8969169216285f03d327ff6a9) |
-| 4 | Deploy `StarkRecoveryContract` | `6,390,155` | `951,132` | `~0.0244 XLM` | `0.0182 XLM` | [`351f82bb…3ae0`](https://stellar.expert/explorer/testnet/tx/351f82bbad2d0dceca03e9008f533b4991636ec6670c4ab925a7fa4ec1e13ae0) |
-| 5 | Live `register_recovery` (`GB6IQLAZ…`) | `6,390,180` | `260,175,069` | `0.1346 XLM` | `0.1186 XLM` | [`187fbbd0…5576`](https://stellar.expert/explorer/testnet/tx/187fbbd0004493ef8038a4aaed64828a71ee5060012bc985e88ec1f465285576) |
-| 6 | Extend TTL: verifier code (`liveUntil=7,083,370`) | `6,390,206` | `0` | `249.1375 XLM` | `216.6412 XLM` | [`6900bf7f…f1ba`](https://stellar.expert/explorer/testnet/tx/6900bf7f04bd9b3e0d7c8f0a4db8cc0b074b3c70fe34a27e37441ed59e49f1ba) |
-| 7 | Extend TTL: verifier instance (`liveUntil=7,083,371`) | `6,390,207` | `0` | `0.0276 XLM` | `0.0236 XLM` | [`6b5c815e…e4e6`](https://stellar.expert/explorer/testnet/tx/6b5c815edd5442ae8935c527cdd99aabd4a0b49c2e87a34bf95277f6198ce4e6) |
-| 8 | Extend TTL: recovery code (`liveUntil=7,083,373`) | `6,390,209` | `0` | `26.6929 XLM` | `23.2346 XLM` | [`d035a824…426c`](https://stellar.expert/explorer/testnet/tx/d035a8245dd8d0777cf50f05090107e3f6e55d0136e561e7a6c769c92b6c426c) |
-| 9 | Extend TTL: recovery instance + live binding & nonce (`liveUntil=7,083,374`) | `6,390,210` | `0` | `0.5887 XLM` | `0.5116 XLM` | [`95821985…321f`](https://stellar.expert/explorer/testnet/tx/95821985b4636100cb8e31bc56e1fbd0b7cf09c984f0f9c61f1ff3bd0b0f321f) |
+| 1 | Upload `stark_verifier.wasm` | `6,399,849` | `97,799,711` | `15.7591 XLM` | `13.7054 XLM` | [`6227b6ec…8c9b`](https://stellar.expert/explorer/testnet/tx/6227b6ecc7b4e37cd7806946fb9557b88b69099d5cb2b9fe390319a965918c9b) |
+| 2 | Deploy `StarkVerifierContract` | `6,399,851` | `661,170` | `0.0026 XLM` | `0.0019 XLM` | [`88eb7baf…08bd`](https://stellar.expert/explorer/testnet/tx/88eb7baf65ef3651e1acc317b59d33a3944760e64f32042545d91f99c42508bd) |
+| 3 | Deploy `StarkRecoveryContract` (existing WASM hash) | `6,399,853` | `951,132` | `0.0070 XLM` | `0.0057 XLM` | [`dea5f78c…5a3b`](https://stellar.expert/explorer/testnet/tx/dea5f78cec4166b7bebe0a22f195e69db78d7fe11ed2153bf6eb210293155a3b) |
+| 4 | Live `register_recovery` (`GA5TNKXP…`) | `6,399,939` | `130,601,560` | `0.0575 XLM` | `0.0511 XLM` | [`ec49c4c0…99d7`](https://stellar.expert/explorer/testnet/tx/ec49c4c0ece553edaf6aeab4961c406e04fea9c43dcc49a8a5556fc8ee4c99d7) |
+| 5 | Extend TTL: verifier code & instance, recovery instance, live binding & nonce (`liveUntil=7,083,270`) | `6,399,986` | `0` | `74.1626 XLM` | `64.4891 XLM` | [`6040dd78…bde5`](https://stellar.expert/explorer/testnet/tx/6040dd789fd566e2062919c071f2c298bac32202f3dcba8286045221d448bde5) |
 
-- All 6 new entries were verified via RPC `getLedgerEntries` (`liveUntilLedgerSeq >= 7,083,370`, beyond the `2027-01-31` target ledger `7,083,268`).
-- Live `verify_bound_signature` simulation on `GB6IQLAZ…JPCQ`: valid -> `true` (`2,341,976` CPU, `12,848` stroops), 1-byte tampered -> `HostError: Error(Crypto, InvalidInput)`.
-- Live attack simulations on `CBQXTUXB…LUYE` (0 submits): `8/8` matched (`#10`, `#13`, `#9`, `#11`, `#12`, `#2` tampered proof, `#2` unclamped scalar, CAP-87 trap).
+- Fees are not directly comparable with the earlier deployment: the network rent price (`write_fee_1kb`) fell from `4,880` to `1,425` stroops/KB between the two.
+- CPU values are the instructions declared in each transaction. For transaction 4, the network metered `125,558,880` instructions.
+- All 6 STARK entries were verified via RPC `getLedgerEntries`: 5 entries at `liveUntilLedgerSeq = 7,083,270` and the recovery code at `7,083,373`, beyond the `2027-01-31` target ledger `7,083,268`.
+- Live `verify_bound_signature` simulation on `GA5TNKXP…HZLQ`: valid -> `true` (`2,341,976` CPU), 1-byte tampered -> `HostError: Error(Crypto, InvalidInput)`.
+- Live attack simulations on `CCVH7R24…XPUI` (0 submits): `8/8` matched (`#10`, `#13`, `#9`, `#11`, `#12`, `#2` tampered proof, `#2` unclamped scalar, CAP-87 trap).
+- 10 fresh proofs (`80,684`–`86,316 B`) accepted by simulation, and 20 proofs with one flipped byte rejected with `#2`.
+
+### 5.3 Earlier Deployment (`2026-12-22`, before the verifier optimization)
+These contracts stay on Testnet, but their TTL will not be extended again.
+
+- `StarkVerifierContract`: `CC6K2QPFWI7KSQR5RKSDYSWFBLR5GJLNGWC6V2O2EVTG7O4S2KSVOKYK` (WASM `111,779 B`, SHA-256 `761edddc15f40b9e737a2167f4883ea9102cfd515536efbbd2345f2146f213fe`)
+- `StarkRecoveryContract`: `CBQXTUXBXSJFNXEQ2LKGCSDNA3SCEOQUTBMLHYL4ONQRMFOYBXEJLUYE`
+- Live `register_recovery` (`GB6IQLAZVBNQGZE6B44N6NZQ3FHZ7VTXNXDNVW2KFK2R7WXPKSUWJPCQ`): `260,175,069` CPU (`65.0%`), `88,484 B`, `1,186,013` stroops
+- Total real spend: `291.2880195 XLM` in 9 transactions, at `write_fee_1kb = 4,880` stroops/KB
+
+| # | Operation | Ledger | Actual Fee | TX Hash |
+|---|---|---:|---:|---|
+| 1 | Upload `stark_verifier.wasm` | `6,390,146` | `45.8239 XLM` | [`f3504c91…4b3e`](https://stellar.expert/explorer/testnet/tx/f3504c91ae398a3bd9ead7622f1c719941b647534f5915a3cda9b70bd7f44b3e) |
+| 2 | Deploy `StarkVerifierContract` | `6,390,148` | `0.0054 XLM` | [`9a2137de…8a71`](https://stellar.expert/explorer/testnet/tx/9a2137de5991955ab6824b1e73897215a5d7333082dd69d8ad5a6ab181388a71) |
+| 3 | Upload `stark_recovery.wasm` | `6,390,150` | `4.9109 XLM` | [`8554f16d…f6a9`](https://stellar.expert/explorer/testnet/tx/8554f16d450932437e35e718815c82980583b9f8969169216285f03d327ff6a9) |
+| 4 | Deploy `StarkRecoveryContract` | `6,390,155` | `0.0182 XLM` | [`351f82bb…3ae0`](https://stellar.expert/explorer/testnet/tx/351f82bbad2d0dceca03e9008f533b4991636ec6670c4ab925a7fa4ec1e13ae0) |
+| 5 | Live `register_recovery` (`GB6IQLAZ…`) | `6,390,180` | `0.1186 XLM` | [`187fbbd0…5576`](https://stellar.expert/explorer/testnet/tx/187fbbd0004493ef8038a4aaed64828a71ee5060012bc985e88ec1f465285576) |
+| 6 | Extend TTL: verifier code (`liveUntil=7,083,370`) | `6,390,206` | `216.6412 XLM` | [`6900bf7f…f1ba`](https://stellar.expert/explorer/testnet/tx/6900bf7f04bd9b3e0d7c8f0a4db8cc0b074b3c70fe34a27e37441ed59e49f1ba) |
+| 7 | Extend TTL: verifier instance (`liveUntil=7,083,371`) | `6,390,207` | `0.0236 XLM` | [`6b5c815e…e4e6`](https://stellar.expert/explorer/testnet/tx/6b5c815edd5442ae8935c527cdd99aabd4a0b49c2e87a34bf95277f6198ce4e6) |
+| 8 | Extend TTL: recovery code (`liveUntil=7,083,373`) | `6,390,209` | `23.2346 XLM` | [`d035a824…426c`](https://stellar.expert/explorer/testnet/tx/d035a8245dd8d0777cf50f05090107e3f6e55d0136e561e7a6c769c92b6c426c) |
+| 9 | Extend TTL: recovery instance + live binding & nonce (`liveUntil=7,083,374`) | `6,390,210` | `0.5116 XLM` | [`95821985…321f`](https://stellar.expert/explorer/testnet/tx/95821985b4636100cb8e31bc56e1fbd0b7cf09c984f0f9c61f1ff3bd0b0f321f) |
 
 ---
 
@@ -154,7 +229,7 @@ State at deploy time (ledger `6,390,138`, `2026-12-22T21:19:09Z`): `live_soroban
 ```bash
 # 1. Contract tests (21 tests: happy path, #6-#13 pre-checks, forged Attack #1 & #12 -> #2,
 #    legacy k96_b6_q13_p18 proof -> #2, 200 random 1-byte proof flips seed 0x5eed1b2220260001 -> #2,
-#    and real 2-contract WASM benchmark when WASMs exist) + 60 stwo tests + 9 doc-tests
+#    and real 2-contract WASM benchmark when WASMs exist) + 65 stwo tests + 9 doc-tests
 cargo test --manifest-path stark/Cargo.toml -- --nocapture
 
 # Optional: build both WASMs first and enforce real-WASM benchmarking
@@ -166,7 +241,7 @@ STARK_REQUIRE_WASM=1 cargo test --manifest-path stark/Cargo.toml -- --nocapture
 #    B.4 exact seed-swap solvability, B.5 distinctness) — uses pinned nightly-2026-01-15
 cargo test --release --manifest-path stark/prover/Cargo.toml -- --nocapture
 
-# 3. Generate a disposable Testnet STARK bundle locally (~0.84 s after initial ~40 s nightly build)
+# 3. Generate a disposable Testnet STARK bundle locally (about 1-2 s after the initial nightly build)
 node scripts/prove-recovery.mjs --stark --random-demo --out my-stark-bundle.json
 
 # 4. Run full offline suite including STARK contract & prover checks
