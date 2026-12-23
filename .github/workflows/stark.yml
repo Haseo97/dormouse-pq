@@ -1,0 +1,51 @@
+name: Rust STARK
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  stark:
+    name: STARK path (contracts stable + prover nightly)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain (with wasm32v1-none target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            stark -> stark/target
+
+      - name: Run STARK contract, verifier, and vendored stwo tests (stable Rust)
+        run: cargo test --manifest-path stark/Cargo.toml
+
+      - name: Install pinned nightly toolchain for STARK prover
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-01-15
+
+      - name: Run STARK prover & seed-hiding tests (B.1-B.5, pinned nightly)
+        run: cargo test --release --manifest-path stark/prover/Cargo.toml
+
+      - name: Report-only Linux WASM build & SHA-256 comparison vs deployed Testnet hashes
+        continue-on-error: true
+        run: |
+          rustup default stable
+          export CARGO_BUILD_RUSTFLAGS="--remap-path-prefix=$HOME/.cargo/registry/src="
+          export SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1
+          export STELLAR_CLI_VERSION=30.1.0
+          cargo rustc --manifest-path stark/verifier/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+          cargo rustc --manifest-path stark/recovery/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+          sha256sum stark/target/wasm32v1-none/release/stark_verifier.wasm stark/target/wasm32v1-none/release/stark_recovery.wasm
+          echo "Deployed Testnet verifier (stellar contract build optimized): 761edddc15f40b9e737a2167f4883ea9102cfd515536efbbd2345f2146f213fe"
+          echo "Deployed Testnet recovery (stellar contract build optimized): 0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60"

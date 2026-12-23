@@ -1,6 +1,7 @@
 # Dormouse (`dormouse-pq`)
 
 [![CI](https://github.com/Haseo97/dormouse-pq/actions/workflows/ci.yml/badge.svg)](https://github.com/Haseo97/dormouse-pq/actions/workflows/ci.yml)
+[![Rust STARK](https://github.com/Haseo97/dormouse-pq/actions/workflows/stark.yml/badge.svg)](https://github.com/Haseo97/dormouse-pq/actions/workflows/stark.yml)
 
 > **Wake dormant Stellar accounts, quantum-safe.**  
 > **Live Web Demo (Stellar Testnet, no Docker, no wallet):** https://dormouse-pq.vercel.app  
