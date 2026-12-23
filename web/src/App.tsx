@@ -672,7 +672,10 @@ export default function App() {
               preimage proof are quantum-resistant, but the{" "}
               <strong>Groth16 / BN254 wrapper is NOT quantum-safe</strong> (vulnerable to
               Shor&apos;s algorithm). Stage 2 (PQ signers for classic accounts) is not live yet;
-              this contract is a reference Recovery Registry implementation.
+              this contract is a reference Recovery Registry implementation. A separate Stage 3
+              prototype (<a href="#stark-path">Section 04b</a>) verifies an S-two STARK on Soroban
+              without Groth16/BN254, but reveals the Ed25519 private scalar, so it is meant for
+              after Ed25519 is retired.
             </div>
             <div className="btn-row">
               <button
@@ -1858,7 +1861,10 @@ export default function App() {
               STARK (FRI/Poseidon2) and ML-DSA-44 (CAP-87) signatures are quantum-resistant, the
               outer Groth16 wrapper over BN254 remains vulnerable to Shor&apos;s algorithm (a
               quantum adversary could forge a Groth16 proof). A production protocol version requires
-              a native STARK/FRI or post-quantum ZK verifier in Stellar Core / Soroban.
+              a native STARK/FRI or post-quantum ZK verifier in Stellar Core / Soroban. The Stage 3
+              prototype in <a href="#stark-path">Section 04b</a> replaces this wrapper with an S-two
+              STARK verifier, as a Soroban WASM contract and not a native host function, and it
+              reveals the Ed25519 private scalar.
             </li>
             <li>
               <strong>Stage 2 is not live yet — reference implementation:</strong>{" "}
@@ -1884,9 +1890,10 @@ export default function App() {
               include an incrementing per-action nonce / sequence number and domain/expiry binding.
             </li>
             <li>
-              <strong>Unaudited verifier contract:</strong>{" "}
+              <strong>Unaudited verifier contracts:</strong>{" "}
               <span className="mono">NethermindEth/stellar-risc0-verifier</span> is explicitly{" "}
-              <em>not audited</em>; this project is strictly for Stellar Testnet demonstration.
+              <em>not audited</em>; this project is strictly for Stellar Testnet demonstration. The
+              S-two STARK verifier in <a href="#stark-path">Section 04b</a> is also unaudited.
             </li>
           </ul>
         </section>

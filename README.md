@@ -5,7 +5,7 @@
 
 > **Wake dormant Stellar accounts, quantum-safe.**  
 > **Live Web Demo (Stellar Testnet, no Docker, no wallet):** https://dormouse-pq.vercel.app  
-> *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see [Security & Honesty Limitations](#security--honesty-limitations) below).
+> *Honesty note on tagline:* The bound **ML-DSA-44** key (CAP-87 / FIPS 204) and the **SHA-512 seed preimage** ownership model are post-quantum, whereas the current **Groth16/BN254 verification wrapper** on Soroban is **NOT yet quantum-safe** (see [Security & Honesty Limitations](#security--honesty-limitations) below). A second, experimental path that verifies an S-two STARK without Groth16/BN254 also runs on Soroban Testnet. It reveals the Ed25519 private scalar, so it is meant for after Ed25519 is retired (see [Stage 3 Path Prototype](#stage-3-path-prototype-s-two-stark-no-groth16)).
 
 **In plain words:** if you still have the secret key or recovery phrase of an old Stellar account, Dormouse lets you prove it without revealing it, and records a new quantum-resistant key for that account (Testnet prototype).
 
