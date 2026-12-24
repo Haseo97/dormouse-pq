@@ -183,6 +183,7 @@ The local rows use one fixed proof. The two live transactions use different acco
 - Deployer (`stark-sim-tmp`): `GAUYSOC4JFVS4LUWTYEMUCJQYICBM3BAOWOVCPHCH62KCCWV3LM73FCH`
 - Disposable live recovery account (nonce `1`): `GA5TNKXPDUK2S4H26X4UCQEFPRCHLPCAHBVHB3PSHS5476WXY5LXHZLQ`
 - Unspent demo bundle (`demo/stark-demo-bundle.json`, nonce `0`): `GARSZPKGGWLLCSBEG3XV5J3MY5DTVCNZZGIJS2WTFA7OXI36Z5S33GUX`
+- Spare demo bundles (`demo/stark-spares/`, nonce `0`): Section 04b loads the first unspent one if the demo bundle is submitted by someone
 
 ### 5.2 Testnet Transaction Log (Total Real Spend: `78.2531418 XLM`)
 State before the upload (ledger `6,399,835`, `2026-12-23`): `live_soroban_state_size_avg = 7,506,287,248` B, `write_fee_1kb = 1,425` stroops/KB (`fee_write1_kb = 437` stroops/KB).
