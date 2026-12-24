@@ -31,6 +31,7 @@ import {
   VERIFIER_WASM_HASH,
   inspectTtlEntries,
 } from "./extend-ttl.mjs";
+import { judgeDemoNonce } from "./demo-nonce.mjs";
 
 const TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org";
 const SIM_SOURCE_KEY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
@@ -66,8 +67,7 @@ const EXPECTED_STARK_REGISTRY_ID = crypto
 const TTL_WARN_DAYS = 2;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const demoBundlePath = path.resolve(__dirname, "../demo/testnet-demo-bundle.json");
-const starkDemoBundlePath = path.resolve(__dirname, "../demo/stark-demo-bundle.json");
+const demoDir = path.resolve(__dirname, "../demo");
 
 let passCount = 0;
 let warnCount = 0;
@@ -96,6 +96,29 @@ async function simulateReadOnly(server, contractId, method, args = []) {
     throw new Error(sim.error);
   }
   return sim.result ? scValToNative(sim.result.retval) : null;
+}
+
+async function checkDemoNonce(server, { label, contractId, file, spareFiles }) {
+  const load = (rel) => ({
+    file: `demo/${rel}`,
+    bundle: JSON.parse(fs.readFileSync(path.join(demoDir, rel), "utf8")),
+  });
+  try {
+    const demo = load(file);
+    const { status, detail } = await judgeDemoNonce({
+      demo,
+      spares: spareFiles.map(load),
+      readNonce: async (bundle) =>
+        Number(
+          await simulateReadOnly(server, contractId, "get_nonce", [
+            xdr.ScVal.scvBytes(Buffer.from(bundle.ed25519_pubkey_hex, "hex")),
+          ])
+        ),
+    });
+    report(status, `${label} (${demo.bundle.stellar_g_address.slice(0, 10)}...)`, detail);
+  } catch (err) {
+    report("FAIL", `${label} check`, err.message);
+  }
 }
 
 async function checkContractAndWasm(server, label, contractId, expectedWasmHash) {
@@ -257,28 +280,12 @@ async function main() {
   }
 
   // 5. Official demo bundle pubkey nonce == 0 (UNSPENT)
-  try {
-    const demoBundle = JSON.parse(fs.readFileSync(demoBundlePath, "utf8"));
-    const demoPk = xdr.ScVal.scvBytes(Buffer.from(demoBundle.ed25519_pubkey_hex, "hex"));
-    const demoNonce = Number(
-      await simulateReadOnly(server, REGISTRY_V2_CONTRACT, "get_nonce", [demoPk])
-    );
-    if (demoNonce === 0) {
-      report(
-        "PASS",
-        `Official demo bundle nonce (${demoBundle.stellar_g_address.slice(0, 10)}...)`,
-        "nonce == 0 (UNSPENT)"
-      );
-    } else {
-      report(
-        "FAIL",
-        `Official demo bundle nonce (${demoBundle.stellar_g_address})`,
-        `expected 0 (UNSPENT), got ${demoNonce}`
-      );
-    }
-  } catch (err) {
-    report("FAIL", "Official demo bundle nonce check", err.message);
-  }
+  await checkDemoNonce(server, {
+    label: "Official demo bundle nonce",
+    contractId: REGISTRY_V2_CONTRACT,
+    file: "testnet-demo-bundle.json",
+    spareFiles: [1, 2, 3, 4, 5].map((n) => `judge-bundles/judge-${n}.json`),
+  });
 
   // 6. Stage 3 S-two STARK contracts, config, live tx, binding, and unspent demo nonce
   await checkContractAndWasm(
@@ -383,28 +390,12 @@ async function main() {
     report("FAIL", "STARK recorded account binding/nonce check", err.message);
   }
 
-  try {
-    const starkDemo = JSON.parse(fs.readFileSync(starkDemoBundlePath, "utf8"));
-    const starkDemoPk = xdr.ScVal.scvBytes(Buffer.from(starkDemo.ed25519_pubkey_hex, "hex"));
-    const starkDemoNonce = Number(
-      await simulateReadOnly(server, STARK_RECOVERY_CONTRACT, "get_nonce", [starkDemoPk])
-    );
-    if (starkDemoNonce === 0) {
-      report(
-        "PASS",
-        `STARK demo bundle nonce (${starkDemo.stellar_g_address.slice(0, 10)}...)`,
-        "nonce == 0 (UNSPENT)"
-      );
-    } else {
-      report(
-        "FAIL",
-        `STARK demo bundle nonce (${starkDemo.stellar_g_address})`,
-        `expected 0 (UNSPENT), got ${starkDemoNonce}`
-      );
-    }
-  } catch (err) {
-    report("FAIL", "STARK demo bundle nonce check", err.message);
-  }
+  await checkDemoNonce(server, {
+    label: "STARK demo bundle nonce",
+    contractId: STARK_RECOVERY_CONTRACT,
+    file: "stark-demo-bundle.json",
+    spareFiles: [1, 2, 3].map((n) => `stark-spares/stark-spare-${n}.json`),
+  });
 
   // 7. Second Recovery Pin instance covering the STARK registry, and the live re-bind demo
   await checkContractAndWasm(server, "STARK Pin", STARK_PIN_CONTRACT, RECOVERY_PIN_WASM_HASH);

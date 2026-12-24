@@ -7,6 +7,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { deriveSep5Keypair } from "./sep5.mjs";
+import { judgeDemoNonce } from "./demo-nonce.mjs";
 import {
   buildTtlLedgerKeys,
   computeStarkExtendTo,
@@ -500,4 +501,16 @@ test("prove-recovery --stark parses flags, verifies prover config, checks regist
   assert.equal(payload.nonce, 0);
   assert.equal(payload.pq_key_path, "/tmp/test.pq-key.json");
   assert.equal(payload.out_path, "/tmp/test.json");
+});
+
+test("judgeDemoNonce passes an unspent demo, warns with a spare left, and fails without one", async () => {
+  const entry = (file, onChain) => ({ file, bundle: { nonce: 0, onChain } });
+  const judge = (demo, ...spares) =>
+    judgeDemoNonce({ demo, spares, readNonce: async (bundle) => bundle.onChain });
+
+  assert.equal((await judge(entry("demo", 0))).status, "PASS");
+  const warned = await judge(entry("demo", 1), entry("spare-1", 1), entry("spare-2", 0));
+  assert.equal(warned.status, "WARN");
+  assert.match(warned.detail, /spare-2 is unspent/);
+  assert.equal((await judge(entry("demo", 1), entry("spare-1", 1))).status, "FAIL");
 });
