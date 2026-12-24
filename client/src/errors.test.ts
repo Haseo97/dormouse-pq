@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mapSorobanRecoveryError, mapStarkSimulationError } from "./errors.ts";
+import { mapSorobanRecoveryError, mapStarkSimulationError, submitStateError } from "./errors.ts";
 
 test("maps front-running ML-DSA pubkey mismatch (#10)", () => {
   const mapped = mapSorobanRecoveryError(
@@ -80,4 +80,31 @@ test("labels STARK proof rejections (#2) as stark_verifier without changing the 
   const stark9 = mapStarkSimulationError("HostError: Error(Contract, #9)");
   assert.equal(stark9.code, "ACCOUNT_MISMATCH");
   assert.equal(stark9.layer, "contract_precheck");
+});
+
+test("maps browser, Node, and HTTP connectivity failures to NETWORK_RPC_ERROR", () => {
+  for (const raw of [
+    "Failed to fetch",
+    "Load failed",
+    "NetworkError when attempting to fetch resource.",
+    "Network Error",
+    "timeout of 10000ms exceeded",
+    "Request failed with status code 429",
+    "Request failed with status code 503",
+  ]) {
+    const mapped = mapSorobanRecoveryError(new Error(raw));
+    assert.equal(mapped.code, "NETWORK_RPC_ERROR", raw);
+    assert.equal(mapped.layer, "network", raw);
+  }
+  // A host error is a contract-side result even when its text contains such words or numbers.
+  assert.equal(
+    mapSorobanRecoveryError("HostError: Error(Storage, MissingValue) ledger 503").code,
+    "UNKNOWN_ERROR"
+  );
+  assert.equal(mapSorobanRecoveryError("Friendbot funding failed (HTTP 429)").code, "FRIENDBOT_ERROR");
+});
+
+test("submit states that are not contract rejections never claim one", () => {
+  assert.equal(submitStateError("SUBMIT_NOT_ACCEPTED", "TRY_AGAIN_LATER").layer, "network");
+  assert.match(submitStateError("SUBMIT_UNCONFIRMED", "NOT_FOUND").message, /on-chain nonce/);
 });

@@ -13,6 +13,7 @@ import {
 import {
   mapSorobanRecoveryError,
   mapStarkSimulationError,
+  submitStateError,
   type MappedRecoveryError,
 } from "@client/errors.ts";
 import {
@@ -27,6 +28,7 @@ import {
   formatStroopsToXlm,
   parseSimSuccess,
 } from "./simParser.ts";
+import { sendUntilAccepted, waitForFinalStatus } from "./confirmTx.ts";
 import { assembleContractTx, signContractTx } from "./submitTx.ts";
 
 export { TESTNET_TX_CPU_LIMIT, formatStroopsToXlm, parseSimSuccess };
@@ -130,7 +132,7 @@ export interface SubmitOutcome {
   ledger?: number;
   feePayerPublicKey?: string;
   cpuInstructions?: number;
-  estimatedFeeStroops?: number;
+  feeChargedStroops?: number;
   feeBump?: boolean;
   error?: MappedRecoveryError;
 }
@@ -144,6 +146,7 @@ export type AttackId =
   | "corrupt_ml_dsa_sig"
   | "tampered_seal";
 
+const TX_TIMEOUT_SECS = 60;
 const server = new rpc.Server(TESTNET_RPC_URL);
 // Standard dummy public key used strictly for read-only Soroban RPC simulateTransaction calls
 const SIM_SOURCE_KEY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
@@ -191,7 +194,7 @@ function buildContractTx(
     networkPassphrase: Networks.TESTNET,
   })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(60)
+    .setTimeout(TX_TIMEOUT_SECS)
     .build();
 }
 
@@ -275,14 +278,17 @@ export async function fetchTestnetBindingByG(
   };
 }
 
-export async function fetchAccountNonce(ed25519PubkeyHex: string): Promise<number> {
+export async function fetchAccountNonce(
+  ed25519PubkeyHex: string,
+  registryContract: string = REGISTRY_V2_CONTRACT
+): Promise<number> {
   const pkVal = toScBytes(ed25519PubkeyHex);
-  const nonceTx = buildContractTx(SIM_SOURCE_KEY, "0", REGISTRY_V2_CONTRACT, "get_nonce", [pkVal]);
+  const nonceTx = buildContractTx(SIM_SOURCE_KEY, "0", registryContract, "get_nonce", [pkVal]);
   const nonceSim = await server.simulateTransaction(nonceTx);
   if (rpc.Api.isSimulationSuccess(nonceSim) && nonceSim.result) {
     return Number(scValToNative(nonceSim.result.retval) ?? 0);
   }
-  throw new Error("Could not read on-chain nonce from Registry v2");
+  throw new Error(`Could not read the on-chain nonce from ${registryContract}`);
 }
 
 export async function fetchOnChainStatus(
@@ -298,23 +304,24 @@ export async function fetchOnChainStatus(
     server.simulateTransaction(bindTx),
   ]);
 
-  let nonce = 0;
-  if (rpc.Api.isSimulationSuccess(nonceSim) && nonceSim.result) {
-    const rawNonce = scValToNative(nonceSim.result.retval);
-    nonce = Number(rawNonce ?? 0);
+  // A failed read is not "nonce 0, not bound": the caller shows "RPC unavailable" instead.
+  if (!rpc.Api.isSimulationSuccess(nonceSim) || !nonceSim.result) {
+    throw new Error("Could not read the on-chain nonce from Registry v2");
   }
+  if (!rpc.Api.isSimulationSuccess(bindSim) || !bindSim.result) {
+    throw new Error("Could not read the on-chain binding from Registry v2");
+  }
+  const nonce = Number(scValToNative(nonceSim.result.retval) ?? 0);
 
   let bound = false;
   let boundAtLedger: number | undefined;
   let mlDsaPubkeyHashHex: string | undefined;
-  if (rpc.Api.isSimulationSuccess(bindSim) && bindSim.result) {
-    const native = scValToNative(bindSim.result.retval);
-    if (native && typeof native === "object") {
-      bound = true;
-      boundAtLedger = Number(native.bound_at_ledger);
-      if (native.ml_dsa_pubkey_hash instanceof Uint8Array) {
-        mlDsaPubkeyHashHex = uint8ArrayToHex(native.ml_dsa_pubkey_hash);
-      }
+  const native = scValToNative(bindSim.result.retval);
+  if (native && typeof native === "object") {
+    bound = true;
+    boundAtLedger = Number(native.bound_at_ledger);
+    if (native.ml_dsa_pubkey_hash instanceof Uint8Array) {
+      mlDsaPubkeyHashHex = uint8ArrayToHex(native.ml_dsa_pubkey_hash);
     }
   }
 
@@ -543,8 +550,9 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
       networkPassphrase: Networks.TESTNET,
     })
       .addOperation(contract.call("register_recovery", ...buildRegisterArgs(bundle)))
-      .setTimeout(60)
+      .setTimeout(TX_TIMEOUT_SECS)
       .build();
+    const submitDeadlineMs = Date.now() + (TX_TIMEOUT_SECS + 15) * 1000;
 
     const sim = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
@@ -559,38 +567,48 @@ export async function submitRegisterRecoveryWithEphemeralTestnetPayer(
     const assembled = assembleContractTx(tx, sim);
     const signed = signContractTx(assembled, feePayer);
 
-    const sent = await server.sendTransaction(signed);
-    if (sent.status === "ERROR") {
+    const txHash = uint8ArrayToHex(signed.hash());
+    const pending = { txHash, feePayerPublicKey: feePayer.publicKey() };
+
+    const sent = await sendUntilAccepted(() => server.sendTransaction(signed));
+    if (sent?.status === "ERROR") {
       return {
         ok: false,
         feePayerPublicKey: feePayer.publicKey(),
         error: mapSorobanRecoveryError(sent.errorResult?.toXdr("base64") || "sendTransaction ERROR"),
       };
     }
-
-    // Poll getTransaction until confirmed
-    let finalRes = await server.getTransaction(sent.hash);
-    for (let i = 0; i < 25 && finalRes.status === "NOT_FOUND"; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
-      finalRes = await server.getTransaction(sent.hash);
-    }
-
-    if (finalRes.status !== "SUCCESS") {
+    if (sent?.status === "TRY_AGAIN_LATER") {
       return {
         ok: false,
-        txHash: sent.hash,
         feePayerPublicKey: feePayer.publicKey(),
-        error: mapSorobanRecoveryError(`Transaction status: ${finalRes.status}`),
+        error: submitStateError("SUBMIT_NOT_ACCEPTED", sent.status),
+      };
+    }
+
+    // The transaction can still be applied until its time bound, so poll slightly past it.
+    const finalRes = await waitForFinalStatus(() => server.getTransaction(txHash), {
+      deadlineMs: submitDeadlineMs,
+    });
+    if (!finalRes) {
+      return { ok: false, ...pending, error: submitStateError("SUBMIT_UNCONFIRMED", "NOT_FOUND") };
+    }
+    if (finalRes.status !== "SUCCESS") {
+      // Applied but failed. Ask the contract why, for example #13 when someone else used the bundle first.
+      const why = await simulateRegisterRecovery(bundle);
+      return {
+        ok: false,
+        ...pending,
+        error: why.error ?? mapSorobanRecoveryError(`Transaction status: ${finalRes.status}`),
       };
     }
 
     return {
       ok: true,
-      txHash: sent.hash,
+      ...pending,
       ledger: finalRes.ledger,
-      feePayerPublicKey: feePayer.publicKey(),
       cpuInstructions: simParsed.cpuInstructions,
-      estimatedFeeStroops: Number(signed.fee),
+      feeChargedStroops: Number(finalRes.resultXdr.feeCharged),
       feeBump: assembled.needsFeeBump,
     };
   } catch (err) {

@@ -18,6 +18,7 @@ import {
   VERIFIER_V32_CONTRACT,
 } from "./data/recordedEvidence";
 import { JUDGE_BUNDLES, type JudgeBundleEntry } from "./data/judgeBundles";
+import { STARK_SPARES } from "./data/starkSpares";
 import {
   type AttackId,
   type OnChainAccountStatus,
@@ -50,10 +51,16 @@ import {
   downloadProofRecordJson,
 } from "./lib/proofRecord";
 import { MAX_BUNDLE_FILE_BYTES, validateRecoveryBundle } from "./lib/validateBundle";
+import { MAX_STARK_BUNDLE_FILE_BYTES, validateStarkBundle } from "./lib/validateStarkBundle";
+import { formatErrorCode, judgeAttackOutcome } from "./lib/attackVerdict";
+import { type PresetState, isSpent, isUnspent, pickAttackBase } from "./lib/presetFallback";
+import type { MappedRecoveryError, RecoveryErrorCode } from "@client/errors.ts";
 import AddressCheckerDialog from "./components/AddressCheckerDialog";
 
 const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
 const STARK_DEMO_BUNDLE = starkDemoBundleJson as StarkRecoveryBundle;
+const OFFICIAL_DEMO_ID = "official-demo";
+const STARK_DEMO_LABEL = "demo/stark-demo-bundle.json";
 const RECORDED_REGISTER_TX = RECORDED_TESTNET_TXS[0];
 const RECORDED_ACCOUNT_JOURNAL: DecodedCanonicalJournal = {
   version: 1,
@@ -70,6 +77,7 @@ interface AttackSpec {
   title: string;
   description: string;
   expectedCode: string;
+  expected: RecoveryErrorCode;
 }
 
 const ATTACK_SPECS: AttackSpec[] = [
@@ -79,6 +87,7 @@ const ATTACK_SPECS: AttackSpec[] = [
     description:
       "Attacker substitutes their own ML-DSA-44 public key in the transaction while keeping the victim's journal and seal.",
     expectedCode: "Error(Contract, #10) · ML_DSA_KEY_MISMATCH",
+    expected: "ML_DSA_KEY_MISMATCH",
   },
   {
     id: "replay",
@@ -86,6 +95,7 @@ const ATTACK_SPECS: AttackSpec[] = [
     description:
       "Resubmits a bundle carrying a nonce that does not match the account's current on-chain counter.",
     expectedCode: "Error(Contract, #13) · NONCE_MISMATCH",
+    expected: "NONCE_MISMATCH",
   },
   {
     id: "wrong_account",
@@ -93,6 +103,7 @@ const ATTACK_SPECS: AttackSpec[] = [
     description:
       "Attempts to claim a victim's Ed25519 address using a proof journal derived from a different seed.",
     expectedCode: "Error(Contract, #9) · ACCOUNT_MISMATCH",
+    expected: "ACCOUNT_MISMATCH",
   },
   {
     id: "wrong_network",
@@ -100,6 +111,7 @@ const ATTACK_SPECS: AttackSpec[] = [
     description:
       "Proof journal binds a different Stellar network_id (e.g., Mainnet proof replayed on Testnet).",
     expectedCode: "Error(Contract, #11) · NETWORK_MISMATCH",
+    expected: "NETWORK_MISMATCH",
   },
   {
     id: "wrong_registry",
@@ -107,6 +119,7 @@ const ATTACK_SPECS: AttackSpec[] = [
     description:
       "Proof journal is bound to a different RecoveryRegistry contract address than this v2 registry.",
     expectedCode: "Error(Contract, #12) · REGISTRY_MISMATCH",
+    expected: "REGISTRY_MISMATCH",
   },
   {
     id: "corrupt_ml_dsa_sig",
@@ -114,6 +127,7 @@ const ATTACK_SPECS: AttackSpec[] = [
     description:
       "Journal and public key match, but the ML-DSA-44 signature over the 196-byte challenge is flipped by 1 byte.",
     expectedCode: "HostError(Crypto) · ML_DSA_SIGNATURE_INVALID",
+    expected: "ML_DSA_SIGNATURE_INVALID",
   },
   {
     id: "tampered_seal",
@@ -121,6 +135,7 @@ const ATTACK_SPECS: AttackSpec[] = [
     description:
       "Passes pre-checks and CAP-87 ML-DSA verification, but a byte in the BN254 Groth16 proof is altered and rejected by the verifier.",
     expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
+    expected: "INVALID_ZK_PROOF",
   },
 ];
 
@@ -129,6 +144,7 @@ interface StarkAttackSpec {
   title: string;
   description: string;
   expectedCode: string;
+  expected: RecoveryErrorCode;
 }
 
 const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
@@ -138,6 +154,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Substitutes a different ML-DSA-44 public key while reusing the demo bundle's journal and STARK proof.",
     expectedCode: "Error(Contract, #10) · ML_DSA_KEY_MISMATCH",
+    expected: "ML_DSA_KEY_MISMATCH",
   },
   {
     id: "replay",
@@ -145,6 +162,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Mutates the journal nonce byte so it disagrees with the account's current on-chain counter.",
     expectedCode: "Error(Contract, #13) · NONCE_MISMATCH",
+    expected: "NONCE_MISMATCH",
   },
   {
     id: "wrong_account",
@@ -152,6 +170,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Claims a different Ed25519 public key against the demo bundle's canonical 196-byte journal.",
     expectedCode: "Error(Contract, #9) · ACCOUNT_MISMATCH",
+    expected: "ACCOUNT_MISMATCH",
   },
   {
     id: "wrong_network",
@@ -159,6 +178,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Alters the journal's network_id hash so it does not match Stellar Testnet.",
     expectedCode: "Error(Contract, #11) · NETWORK_MISMATCH",
+    expected: "NETWORK_MISMATCH",
   },
   {
     id: "wrong_registry",
@@ -166,6 +186,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Alters the journal's registry_id hash so it does not match StarkRecoveryContract.",
     expectedCode: "Error(Contract, #12) · REGISTRY_MISMATCH",
+    expected: "REGISTRY_MISMATCH",
   },
   {
     id: "tampered_proof",
@@ -173,6 +194,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Passes journal pre-checks and CAP-87 ML-DSA verification, then fails inside StarkVerifierContract.",
     expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
+    expected: "INVALID_ZK_PROOF",
   },
   {
     id: "unclamped_scalar",
@@ -180,6 +202,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Sets a low bit on scalar[0], failing the RFC 8032 clamping check inside StarkVerifierContract.",
     expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
+    expected: "INVALID_ZK_PROOF",
   },
   {
     id: "corrupt_ml_dsa_sig",
@@ -187,6 +210,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     description:
       "Flips a byte in the ML-DSA-44 challenge signature, triggering the native CAP-87 host crypto trap.",
     expectedCode: "HostError(Crypto) · ML_DSA_SIGNATURE_INVALID",
+    expected: "ML_DSA_SIGNATURE_INVALID",
   },
 ];
 
@@ -224,12 +248,56 @@ function DormouseLogo({ size = 38 }: { size?: number }) {
   );
 }
 
+function AttackResult({
+  outcome,
+  expected,
+  blockedHeadline = (err) => `BLOCKED · ${formatErrorCode(err)}`,
+}: {
+  outcome: SimulationOutcome;
+  expected: RecoveryErrorCode;
+  blockedHeadline?: (err: MappedRecoveryError) => string;
+}) {
+  const verdict = judgeAttackOutcome(outcome, expected);
+  const err = outcome.error;
+  if (verdict === "passed") {
+    return (
+      <div className="callout callout-warn">
+        <div className="small">Unexpected simulation pass!</div>
+      </div>
+    );
+  }
+  if (verdict === "blocked" && err) {
+    return (
+      <div className="callout callout-err">
+        <div className="mono fw-700 mb-4">{blockedHeadline(err)}</div>
+        <div className="small">{err.message}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="callout callout-warn">
+      <div className="mono fw-700 mb-4">
+        {verdict === "other_check" ? "REJECTED BY A DIFFERENT CHECK" : "INCONCLUSIVE"}
+        {err ? ` · ${formatErrorCode(err)}` : ""}
+      </div>
+      <div className="small">
+        {verdict === "other_check"
+          ? `The contract rejected this call before reaching the check under test (${expected}).`
+          : `The contract gave no verdict, so this check proves nothing yet. ${
+              err?.layer === "network" ? err.message : "Try again."
+            }`}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [bundle, setBundle] = useState<RecoveryBundle>(DEMO_BUNDLE);
   const [bundleSource, setBundleSource] = useState<BundleSourceKind>("official_demo");
   const [activeJudgeId, setActiveJudgeId] = useState<string | null>(null);
-  const [judgeNonces, setJudgeNonces] = useState<Record<string, number | null>>({});
-  const [judgeNoncesLoading, setJudgeNoncesLoading] = useState<boolean>(false);
+  const [presetNonces, setPresetNonces] = useState<Record<string, number | null>>({});
+  const [presetNoncesLoading, setPresetNoncesLoading] = useState<boolean>(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [bundleLabel, setBundleLabel] = useState<string>(
     "demo/testnet-demo-bundle.json (Official Demo · Simulate Only)"
   );
@@ -249,6 +317,12 @@ export default function App() {
     Partial<Record<AttackId, { loading: boolean; outcome?: SimulationOutcome }>>
   >({});
 
+  const [starkBundle, setStarkBundle] = useState<StarkRecoveryBundle>(STARK_DEMO_BUNDLE);
+  const [starkLabel, setStarkLabel] = useState<string>(STARK_DEMO_LABEL);
+  // What "Reset" returns to: the demo, or the spare that replaced it.
+  const [starkPreset, setStarkPreset] = useState({ bundle: STARK_DEMO_BUNDLE, label: STARK_DEMO_LABEL });
+  const [starkNotice, setStarkNotice] = useState<string | null>(null);
+  const [starkUploadError, setStarkUploadError] = useState<string | null>(null);
   const [starkSimLoading, setStarkSimLoading] = useState<boolean>(false);
   const [starkSimResult, setStarkSimResult] = useState<SimulationOutcome | null>(null);
   const [starkAttackResults, setStarkAttackResults] = useState<
@@ -269,36 +343,44 @@ export default function App() {
   const [checkerOpen, setCheckerOpen] = useState<boolean>(false);
   const executionOutputRef = useRef<HTMLDivElement | null>(null);
   const checkerFabRef = useRef<HTMLButtonElement | null>(null);
+  // Bumped whenever the loaded bundle changes; async work started for an older bundle is dropped.
+  const bundleEpoch = useRef(0);
+  const starkEpoch = useRef(0);
+  const statusRequest = useRef(0);
+  const presetRequest = useRef(0);
+  // True once the visitor, or the fallback below, has replaced the bundle the page opened with.
+  const startBundleSettled = useRef(false);
 
   const refreshStatus = useCallback(async (target: RecoveryBundle) => {
+    const request = ++statusRequest.current;
     setStatusLoading(true);
+    let next: OnChainAccountStatus | null = null;
     try {
-      const s = await fetchOnChainStatus(target.ed25519_pubkey_hex);
-      setStatus(s);
+      next = await fetchOnChainStatus(target.ed25519_pubkey_hex);
     } catch {
-      setStatus(null);
-    } finally {
-      setStatusLoading(false);
+      next = null;
     }
+    if (request !== statusRequest.current) return;
+    setStatus(next);
+    setStatusLoading(false);
   }, []);
 
-  const refreshJudgeNonces = useCallback(async () => {
-    setJudgeNoncesLoading(true);
-    try {
-      const entries = await Promise.all(
-        JUDGE_BUNDLES.map(async (jb) => {
-          try {
-            const n = await fetchAccountNonce(jb.bundle.ed25519_pubkey_hex);
-            return [jb.id, n] as const;
-          } catch {
-            return [jb.id, null] as const;
-          }
-        })
-      );
-      setJudgeNonces(Object.fromEntries(entries));
-    } finally {
-      setJudgeNoncesLoading(false);
-    }
+  const refreshPresetNonces = useCallback(async () => {
+    const request = ++presetRequest.current;
+    setPresetNoncesLoading(true);
+    const presets = [
+      { id: OFFICIAL_DEMO_ID, bundle: DEMO_BUNDLE },
+      ...JUDGE_BUNDLES.map(({ id, bundle }) => ({ id, bundle })),
+    ];
+    const entries = await Promise.all(
+      presets.map(async (p) => {
+        const nonce = await fetchAccountNonce(p.bundle.ed25519_pubkey_hex).catch(() => null);
+        return [p.id, nonce] as const;
+      })
+    );
+    if (request !== presetRequest.current) return;
+    setPresetNonces(Object.fromEntries(entries));
+    setPresetNoncesLoading(false);
   }, []);
 
   useEffect(() => {
@@ -306,8 +388,52 @@ export default function App() {
   }, [bundle, refreshStatus]);
 
   useEffect(() => {
-    refreshJudgeNonces();
-  }, [refreshJudgeNonces]);
+    refreshPresetNonces();
+  }, [refreshPresetNonces]);
+
+  // The bundles in this repository are public, so anyone can submit the official demo. If that
+  // happens, open on an unspent judge bundle so Simulate still works.
+  useEffect(() => {
+    if (startBundleSettled.current) return;
+    const official = { bundle: DEMO_BUNDLE, onChainNonce: presetNonces[OFFICIAL_DEMO_ID] ?? null };
+    if (!isSpent(official)) return;
+    const spare = JUDGE_BUNDLES.find((jb) =>
+      isUnspent({ bundle: jb.bundle, onChainNonce: presetNonces[jb.id] ?? null })
+    );
+    if (!spare) return;
+    startBundleSettled.current = true;
+    selectJudgeBundle(spare);
+    setFallbackNotice(
+      `Someone already submitted the official demo bundle on Testnet, so ${spare.label} is loaded instead.`
+    );
+  }, [presetNonces]);
+
+  // Same for the STARK demo: use the first unspent spare.
+  useEffect(() => {
+    let cancelled = false;
+    const nonceOf = (b: StarkRecoveryBundle) =>
+      fetchAccountNonce(b.ed25519_pubkey_hex, STARK_RECOVERY_CONTRACT).catch(() => null);
+    (async () => {
+      if (!isSpent({ bundle: STARK_DEMO_BUNDLE, onChainNonce: await nonceOf(STARK_DEMO_BUNDLE) })) return;
+      for (const spare of STARK_SPARES) {
+        const candidate = await spare
+          .load()
+          .then((m) => validateStarkBundle(m.default))
+          .catch(() => null);
+        if (!candidate || !isUnspent({ bundle: candidate, onChainNonce: await nonceOf(candidate) })) continue;
+        if (cancelled || starkEpoch.current !== 0) return;
+        loadStarkBundle(candidate, spare.label);
+        setStarkPreset({ bundle: candidate, label: spare.label });
+        setStarkNotice(
+          `Someone already submitted ${STARK_DEMO_LABEL} on Testnet, so ${spare.label} is loaded instead.`
+        );
+        return;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const targetPubkeyHex =
@@ -365,13 +491,34 @@ export default function App() {
         tx.accountOrContract === bundle.stellar_g_address
     ) ?? RECORDED_REGISTER_TX;
 
+  const presets: PresetState<RecoveryBundle>[] = [
+    {
+      id: OFFICIAL_DEMO_ID,
+      label: "the official demo bundle",
+      bundle: DEMO_BUNDLE,
+      onChainNonce: presetNonces[OFFICIAL_DEMO_ID] ?? null,
+    },
+    ...JUDGE_BUNDLES.map((jb) => ({
+      id: jb.id,
+      label: jb.label,
+      bundle: jb.bundle,
+      onChainNonce: presetNonces[jb.id] ?? null,
+    })),
+  ];
+  const attackBase = pickAttackBase({ bundle, onChainNonce: status?.nonce ?? null }, presets);
+  const officialDemoSpent = isSpent(presets[0]);
+  const attacksRunning = Object.values(attackResults).some((r) => r?.loading);
+  const starkAttacksRunning = Object.values(starkAttackResults).some((r) => r?.loading);
+
   async function handleSimulate(options?: { scrollToOutput?: boolean }) {
     if (options?.scrollToOutput) {
       executionOutputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
+    const epoch = bundleEpoch.current;
     setSimLoading(true);
     setSimResult(null);
     const out = await simulateRegisterRecovery(bundle);
+    if (epoch !== bundleEpoch.current) return;
     setSimResult(out);
     setSimLoading(false);
   }
@@ -381,9 +528,11 @@ export default function App() {
       if (options?.scrollToOutput) {
         executionOutputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
+      const epoch = bundleEpoch.current;
       setSimLoading(true);
       setReplayDemoResult(null);
       const out = await simulateRegisterRecovery(bundle);
+      if (epoch !== bundleEpoch.current) return;
       setReplayDemoResult(out);
       setSimLoading(false);
       return;
@@ -410,38 +559,68 @@ export default function App() {
     const out = await submitRegisterRecoveryWithEphemeralTestnetPayer(bundle);
     setSubmitResult(out);
     setSubmitLoading(false);
-    await Promise.all([refreshStatus(bundle), refreshJudgeNonces()]);
+    await Promise.all([refreshStatus(bundle), refreshPresetNonces()]);
   }
 
-  async function handleRunAttack(id: AttackId) {
-    setAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
-    const outcome = await simulateAttackScenario(bundle, id);
-    setAttackResults((prev) => ({ ...prev, [id]: { loading: false, outcome } }));
-  }
-
-  async function handleRunAllAttacks() {
-    for (const spec of ATTACK_SPECS) {
-      await handleRunAttack(spec.id);
+  async function runAttacks(ids: AttackId[]) {
+    const epoch = bundleEpoch.current;
+    for (const id of ids) {
+      setAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
+      const outcome = await simulateAttackScenario(attackBase.bundle, id);
+      if (epoch !== bundleEpoch.current) return;
+      setAttackResults((prev) => ({ ...prev, [id]: { loading: false, outcome } }));
     }
   }
 
   async function handleStarkSimulate() {
+    const epoch = starkEpoch.current;
     setStarkSimLoading(true);
     setStarkSimResult(null);
-    const out = await simulateStarkRegisterRecovery(STARK_DEMO_BUNDLE);
+    const out = await simulateStarkRegisterRecovery(starkBundle);
+    if (epoch !== starkEpoch.current) return;
     setStarkSimResult(out);
     setStarkSimLoading(false);
   }
 
-  async function handleRunStarkAttack(id: StarkAttackId) {
-    setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
-    const outcome = await simulateStarkAttackScenario(STARK_DEMO_BUNDLE, id);
-    setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: false, outcome } }));
+  async function runStarkAttacks(ids: StarkAttackId[]) {
+    const epoch = starkEpoch.current;
+    for (const id of ids) {
+      setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
+      const outcome = await simulateStarkAttackScenario(starkBundle, id);
+      if (epoch !== starkEpoch.current) return;
+      setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: false, outcome } }));
+    }
   }
 
-  async function handleRunAllStarkAttacks() {
-    for (const spec of STARK_ATTACK_SPECS) {
-      await handleRunStarkAttack(spec.id);
+  function loadStarkBundle(next: StarkRecoveryBundle, label: string) {
+    starkEpoch.current += 1;
+    setStarkBundle(next);
+    setStarkLabel(label);
+    setStarkNotice(null);
+    setStarkUploadError(null);
+    setStarkSimLoading(false);
+    setStarkSimResult(null);
+    setStarkAttackResults({});
+  }
+
+  async function handleUploadStarkBundle(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > MAX_STARK_BUNDLE_FILE_BYTES) {
+        throw new Error(`Bundle file is too large (${file.size.toLocaleString()} bytes). Maximum allowed size is 512 KB.`);
+      }
+      const text = await file.text();
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new Error("Invalid JSON file: could not parse STARK bundle.");
+      }
+      loadStarkBundle(validateStarkBundle(json), `${file.name} (Uploaded)`);
+    } catch (err) {
+      setStarkUploadError(err instanceof Error ? err.message : "Invalid STARK bundle JSON file.");
     }
   }
 
@@ -450,6 +629,7 @@ export default function App() {
   );
 
   async function handleVerifyBound(tamper: boolean) {
+    const epoch = bundleEpoch.current;
     setPqVerifyLoading(true);
     const target =
       pqTargetMode === "loaded" && status?.bound && hasPostActionVector
@@ -470,24 +650,36 @@ export default function App() {
       ...target,
       tamperSignature: tamper,
     });
+    if (epoch !== bundleEpoch.current) return;
     if (tamper) setPqVerifyTampered(out);
     else setPqVerifyValid(out);
     setPqVerifyLoading(false);
   }
 
-  function selectOfficialDemo() {
-    setUploadError(null);
-    setBundle(DEMO_BUNDLE);
-    setBundleSource("official_demo");
-    setActiveJudgeId(null);
-    setBundleLabel("demo/testnet-demo-bundle.json (Official Demo · Simulate Only)");
+  /** Clears everything that belongs to the previous bundle, including work still in flight. */
+  function loadBundle(next: RecoveryBundle) {
+    bundleEpoch.current += 1;
+    if (next !== bundle) setStatus(null);
+    setBundle(next);
+    setFallbackNotice(null);
+    setSimLoading(false);
     setSimResult(null);
     setSubmitResult(null);
     setReplayDemoResult(null);
     setAttackResults({});
     setPqTargetMode("recorded");
+    setPqVerifyLoading(false);
     setPqVerifyValid(null);
     setPqVerifyTampered(null);
+  }
+
+  function selectOfficialDemo() {
+    startBundleSettled.current = true;
+    setUploadError(null);
+    loadBundle(DEMO_BUNDLE);
+    setBundleSource("official_demo");
+    setActiveJudgeId(null);
+    setBundleLabel("demo/testnet-demo-bundle.json (Official Demo · Simulate Only)");
   }
 
   function selectJudgeBundle(entry: JudgeBundleEntry) {
@@ -498,17 +690,10 @@ export default function App() {
         throw new Error(`${entry.filename} exceeds maximum size (64 KB).`);
       }
       const validated = validateRecoveryBundle(entry.raw);
-      setBundle(validated);
+      loadBundle(validated);
       setBundleSource("judge_bundle");
       setActiveJudgeId(entry.id);
       setBundleLabel(`${entry.filename} (${entry.label} · 1-Time Real Submit)`);
-      setSimResult(null);
-      setSubmitResult(null);
-      setReplayDemoResult(null);
-      setAttackResults({});
-      setPqTargetMode("recorded");
-      setPqVerifyValid(null);
-      setPqVerifyTampered(null);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Invalid judge bundle.");
     }
@@ -537,7 +722,8 @@ export default function App() {
         const validated = validateRecoveryBundle(rawJson);
         const matchesOfficialDemo =
           validated.stellar_g_address === DEMO_BUNDLE.stellar_g_address;
-        setBundle(validated);
+        startBundleSettled.current = true;
+        loadBundle(validated);
         setBundleSource(matchesOfficialDemo ? "official_demo" : "uploaded");
         setActiveJudgeId(null);
         setBundleLabel(
@@ -545,13 +731,6 @@ export default function App() {
             ? `${file.name} (Official Demo Bundle · Protected)`
             : `${file.name} (Uploaded Bundle)`
         );
-        setSimResult(null);
-        setSubmitResult(null);
-        setReplayDemoResult(null);
-        setAttackResults({});
-        setPqTargetMode("recorded");
-        setPqVerifyValid(null);
-        setPqVerifyTampered(null);
       } catch (err) {
         setUploadError(err instanceof Error ? err.message : "Invalid recovery bundle JSON file.");
       }
@@ -594,7 +773,7 @@ export default function App() {
       txHash: submitResult.txHash ?? null,
       ledger: submitResult.ledger ?? null,
       cpuInstructions: submitResult.cpuInstructions ?? null,
-      feeStroops: submitResult.estimatedFeeStroops ?? null,
+      feeStroops: submitResult.feeChargedStroops ?? null,
     });
     const shortAddr = journal.stellar_g_address.slice(0, 10).toLowerCase();
     downloadProofRecordJson(record, `dormouse-submit-${shortAddr}.json`);
@@ -843,7 +1022,7 @@ export default function App() {
                 <div className="bundle-picker-head mono">
                   <span>PRESET BUNDLES (REGISTRY v2 · TESTNET)</span>
                   <span className="muted">
-                    {judgeNoncesLoading ? "checking nonces..." : "1-time submit per judge bundle"}
+                    {presetNoncesLoading ? "checking nonces..." : "1-time submit per judge bundle"}
                   </span>
                 </div>
                 <div className="picker-row">
@@ -853,12 +1032,15 @@ export default function App() {
                       bundleSource === "official_demo" ? "active" : ""
                     }`}
                     onClick={selectOfficialDemo}
+                    disabled={submitLoading}
                   >
                     <span>Official Demo</span>
-                    <span className="picker-state state-warn">Simulate Only</span>
+                    <span className={`picker-state ${officialDemoSpent ? "state-err" : "state-warn"}`}>
+                      {officialDemoSpent ? "Consumed" : "Simulate Only"}
+                    </span>
                   </button>
                   {JUDGE_BUNDLES.map((jb) => {
-                    const n = judgeNonces[jb.id];
+                    const n = presetNonces[jb.id];
                     const isAvailable = n === 0;
                     const isConsumed = typeof n === "number" && n > 0;
                     const isSelected = bundleSource === "judge_bundle" && activeJudgeId === jb.id;
@@ -867,7 +1049,11 @@ export default function App() {
                         key={jb.id}
                         type="button"
                         className={`picker-chip mono ${isSelected ? "active" : ""}`}
-                        onClick={() => selectJudgeBundle(jb)}
+                        onClick={() => {
+                          startBundleSettled.current = true;
+                          selectJudgeBundle(jb);
+                        }}
+                        disabled={submitLoading}
                         title={`${jb.label} (${jb.bundle.stellar_g_address})`}
                       >
                         <span>{jb.label}</span>
@@ -884,7 +1070,9 @@ export default function App() {
                             ? "Available"
                             : isConsumed
                               ? "Consumed"
-                              : "Checking..."}
+                              : presetNoncesLoading || n === undefined
+                                ? "Checking..."
+                                : "RPC unavailable"}
                         </span>
                       </button>
                     );
@@ -917,7 +1105,9 @@ export default function App() {
                         {status.nonce}{" "}
                         {status.nonce === bundle.nonce
                           ? "(UNSPENT · READY)"
-                          : "(CONSUMED · REPLAY LOCKED)"}
+                          : status.nonce > bundle.nonce
+                            ? "(CONSUMED · REPLAY LOCKED)"
+                            : "(BUNDLE NONCE IS AHEAD OF THE CHAIN)"}
                       </span>
                     ) : (
                       "RPC unavailable"
@@ -949,12 +1139,18 @@ export default function App() {
               <div className="btn-row">
                 <label className="file-label mono">
                   Upload recovery-bundle.json
-                  <input type="file" accept="application/json,.json" onChange={handleUploadBundle} />
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleUploadBundle}
+                    disabled={submitLoading}
+                  />
                 </label>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm mono"
                   onClick={selectOfficialDemo}
+                  disabled={submitLoading}
                 >
                   Reset Demo Bundle
                 </button>
@@ -963,13 +1159,14 @@ export default function App() {
                   className="btn btn-secondary btn-sm mono"
                   onClick={() => {
                     refreshStatus(bundle);
-                    refreshJudgeNonces();
+                    refreshPresetNonces();
                   }}
-                  disabled={statusLoading || judgeNoncesLoading}
+                  disabled={statusLoading || presetNoncesLoading}
                 >
                   Refresh Nonce
                 </button>
               </div>
+              {fallbackNotice && <div className="callout callout-warn small mt-12">{fallbackNotice}</div>}
               {uploadError && (
                 <div className="callout callout-err small mt-12">
                   {uploadError}
@@ -1117,7 +1314,9 @@ export default function App() {
                     <span>
                       {simResult.ok
                         ? "SIMULATION PASSED (READ-ONLY — NONCE UNCHANGED)"
-                        : `SIMULATION REJECTED · ${simResult.error?.code}`}
+                        : `${
+                            simResult.error?.layer === "network" ? "SIMULATION NOT RUN" : "SIMULATION REJECTED"
+                          } · ${simResult.error?.code}`}
                     </span>
                     {simResult.latestLedger && <span>LEDGER {simResult.latestLedger}</span>}
                   </div>
@@ -1180,7 +1379,8 @@ export default function App() {
                       </div>
                       <div>
                         CPU: {submitResult.cpuInstructions?.toLocaleString()} insns · Fee payer:{" "}
-                        {shortMiddle(submitResult.feePayerPublicKey || "", 6, 6)}
+                        {shortMiddle(submitResult.feePayerPublicKey || "", 6, 6)} · Fee charged:{" "}
+                        {submitResult.feeChargedStroops?.toLocaleString()} stroops
                       </div>
                       {submitResult.feeBump && (
                         <div>
@@ -1201,19 +1401,29 @@ export default function App() {
                   ) : (
                     <div className="small">
                       <strong>{submitResult.error?.title}:</strong> {submitResult.error?.message}
+                      {submitResult.txHash && (
+                        <div className="mono mono-wrap mt-6">
+                          TX:{" "}
+                          <a
+                            href={`${EXPLORER_TX_BASE}${submitResult.txHash}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {submitResult.txHash} ↗
+                          </a>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               )}
 
               {replayDemoResult && (
-                <div className="callout callout-err">
-                  <div className="mono fw-700 mb-4">
-                    REPLAY BLOCKED · {replayDemoResult.error?.code} (#
-                    {replayDemoResult.error?.contractCode})
-                  </div>
-                  <div className="small">{replayDemoResult.error?.message}</div>
-                </div>
+                <AttackResult
+                  outcome={replayDemoResult}
+                  expected="NONCE_MISMATCH"
+                  blockedHeadline={(err) => `REPLAY BLOCKED · ${err.code} (#${err.contractCode})`}
+                />
               )}
 
               {!simLoading && !simResult && !submitResult && !replayDemoResult && (
@@ -1253,11 +1463,18 @@ export default function App() {
                   <span className="mono">{shortMiddle(REGISTRY_V2_CONTRACT, 6, 6)}</span>, and maps
                   the returned error via <span className="mono">client/src/errors.ts</span>.
                 </p>
+                {attackBase.fallbackLabel && (
+                  <p className="small muted">
+                    The loaded bundle is already used, so these checks run on{" "}
+                    {attackBase.fallbackLabel}, whose nonce is still unspent.
+                  </p>
+                )}
               </div>
               <button
                 type="button"
                 className="btn btn-danger btn-sm mono"
-                onClick={handleRunAllAttacks}
+                onClick={() => runAttacks(ATTACK_SPECS.map((a) => a.id))}
+                disabled={attacksRunning}
               >
                 Run All {ATTACK_SPECS.length} Live Attack Checks
               </button>
@@ -1266,19 +1483,20 @@ export default function App() {
             <div className="attack-grid">
               {ATTACK_SPECS.map((spec) => {
                 const state = attackResults[spec.id];
-                const err = state?.outcome?.error;
+                const blocked =
+                  state?.outcome && judgeAttackOutcome(state.outcome, spec.expected) === "blocked";
                 return (
                   <div
                     key={spec.id}
-                    className={`attack-card ${err ? "rejected" : ""}`}
+                    className={`attack-card ${blocked ? "rejected" : ""}`}
                   >
                     <div className="attack-head">
                       <strong className="attack-title">{spec.title}</strong>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm mono"
-                        disabled={state?.loading}
-                        onClick={() => handleRunAttack(spec.id)}
+                        disabled={attacksRunning}
+                        onClick={() => runAttacks([spec.id])}
                       >
                         {state?.loading ? "Testing..." : "Simulate"}
                       </button>
@@ -1288,20 +1506,7 @@ export default function App() {
                       Expected: {spec.expectedCode}
                     </div>
                     {state?.outcome && (
-                      <div className={err ? "callout callout-err" : "callout callout-warn"}>
-                        {err ? (
-                          <>
-                            <div className="mono fw-700 mb-4">
-                              BLOCKED · {err.code}
-                              {err.contractCode !== undefined ? ` (#${err.contractCode})` : ""} ·{" "}
-                              {err.layer}
-                            </div>
-                            <div className="small">{err.message}</div>
-                          </>
-                        ) : (
-                          <div className="small">Unexpected simulation pass!</div>
-                        )}
-                      </div>
+                      <AttackResult outcome={state.outcome} expected={spec.expected} />
                     )}
                   </div>
                 );
@@ -1330,6 +1535,7 @@ export default function App() {
                   className={`btn btn-sm mono ${
                     pqTargetMode === "recorded" ? "btn-primary" : "btn-secondary"
                   }`}
+                  disabled={pqVerifyLoading}
                   onClick={() => {
                     setPqTargetMode("recorded");
                     setPqVerifyValid(null);
@@ -1343,7 +1549,7 @@ export default function App() {
                   className={`btn btn-sm mono ${
                     pqTargetMode === "loaded" ? "btn-primary" : "btn-secondary"
                   }`}
-                  disabled={!status?.bound || !hasPostActionVector}
+                  disabled={pqVerifyLoading || !status?.bound || !hasPostActionVector}
                   onClick={() => {
                     setPqTargetMode("loaded");
                     setPqVerifyValid(null);
@@ -1451,13 +1657,11 @@ export default function App() {
               )}
 
               {pqVerifyTampered && (
-                <div className="callout callout-err">
-                  <div className="mono fw-700 mb-4">
-                    BLOCKED ON TESTNET · {pqVerifyTampered.error?.code} (
-                    {pqVerifyTampered.error?.layer})
-                  </div>
-                  <div className="small">{pqVerifyTampered.error?.message}</div>
-                </div>
+                <AttackResult
+                  outcome={pqVerifyTampered}
+                  expected="ML_DSA_SIGNATURE_INVALID"
+                  blockedHeadline={(err) => `BLOCKED ON TESTNET · ${err.code} (${err.layer})`}
+                />
               )}
             </div>
           </div>
@@ -1529,7 +1733,7 @@ export default function App() {
                 <div>
                   <h2>Simulate S-two STARK Recovery</h2>
                   <div className="small muted mono">
-                    demo/stark-demo-bundle.json · {STARK_DEMO_BUNDLE.proof_system}
+                    {starkLabel} · {starkBundle.proof_system}
                   </div>
                 </div>
                 <span className="badge b-sim mono">SIMULATION · NO SUBMIT</span>
@@ -1568,16 +1772,14 @@ export default function App() {
                 <div className="kv-row">
                   <span>demo_account</span>
                   <span className="kv-val">
-                    {shortMiddle(STARK_DEMO_BUNDLE.stellar_g_address, 10, 8)} (nonce{" "}
-                    {STARK_DEMO_BUNDLE.nonce})
+                    {shortMiddle(starkBundle.stellar_g_address, 10, 8)} (nonce {starkBundle.nonce})
                   </span>
                 </div>
                 <div className="kv-row">
                   <span>proof_size</span>
                   <span className="kv-val">
                     {(
-                      STARK_DEMO_BUNDLE.benchmarks?.proof_bytes ??
-                      STARK_DEMO_BUNDLE.proof_hex.length / 2
+                      starkBundle.proof_hex.length / 2
                     ).toLocaleString()}{" "}
                     bytes
                   </span>
@@ -1599,7 +1801,22 @@ export default function App() {
                     ? "Simulating STARK via Testnet RPC..."
                     : "Simulate STARK on Testnet"}
                 </button>
+                <label className="file-label mono">
+                  Upload STARK bundle (simulate only)
+                  <input type="file" accept="application/json,.json" onChange={handleUploadStarkBundle} />
+                </label>
+                {starkBundle !== starkPreset.bundle && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm mono"
+                    onClick={() => loadStarkBundle(starkPreset.bundle, starkPreset.label)}
+                  >
+                    Reset STARK Demo
+                  </button>
+                )}
               </div>
+              {starkNotice && <div className="callout callout-warn small mb-12">{starkNotice}</div>}
+              {starkUploadError && <div className="callout callout-err small mb-12">{starkUploadError}</div>}
 
               {starkSimResult && (
                 <div className={`callout ${starkSimResult.ok ? "callout-sim" : "callout-err"}`}>
@@ -1607,7 +1824,9 @@ export default function App() {
                     <span>
                       {starkSimResult.ok
                         ? "SIMULATION PASSED (NON-MUTATING — NONCE UNCHANGED)"
-                        : `SIMULATION REJECTED · ${starkSimResult.error?.code}`}
+                        : `${
+                            starkSimResult.error?.layer === "network" ? "SIMULATION NOT RUN" : "SIMULATION REJECTED"
+                          } · ${starkSimResult.error?.code}`}
                     </span>
                     {starkSimResult.latestLedger && (
                       <span>LEDGER {starkSimResult.latestLedger}</span>
@@ -1747,7 +1966,7 @@ export default function App() {
               <div>
                 <h2>STARK Live Attack Checks (Simulation)</h2>
                 <p className="small muted">
-                  Mutates <span className="mono">demo/stark-demo-bundle.json</span> and runs live{" "}
+                  Mutates <span className="mono">{starkLabel}</span> and runs live{" "}
                   <span className="mono">simulateTransaction</span> against{" "}
                   <span className="mono">{shortMiddle(STARK_RECOVERY_CONTRACT, 6, 6)}</span> without
                   submitting any transaction.
@@ -1756,7 +1975,8 @@ export default function App() {
               <button
                 type="button"
                 className="btn btn-danger btn-sm mono"
-                onClick={handleRunAllStarkAttacks}
+                onClick={() => runStarkAttacks(STARK_ATTACK_SPECS.map((a) => a.id))}
+                disabled={starkAttacksRunning}
               >
                 Run All {STARK_ATTACK_SPECS.length} STARK Attack Checks
               </button>
@@ -1765,16 +1985,17 @@ export default function App() {
             <div className="attack-grid">
               {STARK_ATTACK_SPECS.map((spec) => {
                 const state = starkAttackResults[spec.id];
-                const err = state?.outcome?.error;
+                const blocked =
+                  state?.outcome && judgeAttackOutcome(state.outcome, spec.expected) === "blocked";
                 return (
-                  <div key={spec.id} className={`attack-card ${err ? "rejected" : ""}`}>
+                  <div key={spec.id} className={`attack-card ${blocked ? "rejected" : ""}`}>
                     <div className="attack-head">
                       <strong className="attack-title">{spec.title}</strong>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm mono"
-                        disabled={state?.loading}
-                        onClick={() => handleRunStarkAttack(spec.id)}
+                        disabled={starkAttacksRunning}
+                        onClick={() => runStarkAttacks([spec.id])}
                       >
                         {state?.loading ? "Testing..." : "Simulate"}
                       </button>
@@ -1782,20 +2003,7 @@ export default function App() {
                     <p className="attack-desc">{spec.description}</p>
                     <div className="mono attack-expected">Expected: {spec.expectedCode}</div>
                     {state?.outcome && (
-                      <div className={err ? "callout callout-err" : "callout callout-warn"}>
-                        {err ? (
-                          <>
-                            <div className="mono fw-700 mb-4">
-                              BLOCKED · {err.code}
-                              {err.contractCode !== undefined ? ` (#${err.contractCode})` : ""} ·{" "}
-                              {err.layer}
-                            </div>
-                            <div className="small">{err.message}</div>
-                          </>
-                        ) : (
-                          <div className="small">Unexpected simulation pass!</div>
-                        )}
-                      </div>
+                      <AttackResult outcome={state.outcome} expected={spec.expected} />
                     )}
                   </div>
                 );

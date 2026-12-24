@@ -110,3 +110,18 @@ test("all 5 judge bundles pass size + schema validation, have unique addresses, 
     assert.equal(consumedPolicy.submitMode, "replay_test");
   }
 });
+
+test("rejects an official demo file relabelled with another account or nonce", () => {
+  const judge = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../demo/judge-bundles/judge-1.json"), "utf8")
+  );
+  assert.throws(
+    () => validateRecoveryBundle({ ...demoBundleRaw, stellar_g_address: judge.stellar_g_address }),
+    /must describe the same account/
+  );
+  assert.throws(
+    () => validateRecoveryBundle({ ...demoBundleRaw, ed25519_pubkey_hex: judge.ed25519_pubkey_hex }),
+    /must describe the same account/
+  );
+  assert.throws(() => validateRecoveryBundle({ ...demoBundleRaw, nonce: 1 }), /journal nonce/);
+});

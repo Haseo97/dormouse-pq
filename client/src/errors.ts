@@ -25,6 +25,9 @@ export type RecoveryErrorCode =
   | "HOST_CRYPTO_ERROR"
   | "BUDGET_EXCEEDED"
   | "NETWORK_RPC_ERROR"
+  | "FRIENDBOT_ERROR"
+  | "SUBMIT_NOT_ACCEPTED"
+  | "SUBMIT_UNCONFIRMED"
   | "UNKNOWN_ERROR";
 
 export interface MappedRecoveryError {
@@ -131,6 +134,10 @@ const CONTRACT_ERROR_MAP: Record<
   },
 };
 
+/** Browser, Node, and HTTP wordings for "the RPC could not be reached or did not answer". */
+const NETWORK_FAILURE =
+  /ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|fetch failed|failed to fetch|load failed|network|time(?:d )?out|\b(?:408|429|50[0-4])\b/i;
+
 function stringifyError(err: unknown): string {
   if (typeof err === "string") return err;
   if (err instanceof Error) return err.message;
@@ -195,8 +202,19 @@ export function mapSorobanRecoveryError(err: unknown): MappedRecoveryError {
     };
   }
 
-  // 4. RPC / network connectivity
-  if (/ECONNREFUSED|ETIMEDOUT|fetch failed|network|502|503|504/i.test(raw)) {
+  // 4. Friendbot (Testnet faucet) refused to fund the ephemeral fee payer; nothing was sent
+  if (/^Friendbot funding failed/i.test(raw)) {
+    return {
+      code: "FRIENDBOT_ERROR",
+      title: "Friendbot did not fund the fee payer",
+      message: "No transaction was sent and the nonce is unchanged. Wait a moment and try again.",
+      layer: "network",
+      raw,
+    };
+  }
+
+  // 5. RPC / network connectivity. Host errors are never connectivity problems.
+  if (!/HostError|Error\([A-Za-z]+,/.test(raw) && NETWORK_FAILURE.test(raw)) {
     return {
       code: "NETWORK_RPC_ERROR",
       title: "Failed to reach Stellar RPC",
@@ -232,4 +250,27 @@ export function mapStarkSimulationError(rawErr: unknown): MappedRecoveryError {
     };
   }
   return mapped;
+}
+
+/** Outcomes of a real submission that are neither a success nor a contract rejection. */
+export function submitStateError(
+  code: "SUBMIT_NOT_ACCEPTED" | "SUBMIT_UNCONFIRMED",
+  raw: string
+): MappedRecoveryError {
+  return code === "SUBMIT_NOT_ACCEPTED"
+    ? {
+        code,
+        title: "Testnet RPC did not accept the transaction",
+        message: "The RPC is busy. The transaction was not queued and the nonce is unchanged. Try again.",
+        layer: "network",
+        raw,
+      }
+    : {
+        code,
+        title: "Submission not confirmed yet",
+        message:
+          "The RPC did not report a final result before the transaction expired. Check the transaction link and the on-chain nonce before trying again.",
+        layer: "network",
+        raw,
+      };
 }

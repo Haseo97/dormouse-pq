@@ -1,5 +1,6 @@
 import { Networks, StrKey } from "@stellar/stellar-sdk";
 import { REGISTRY_V2_CONTRACT } from "../data/recordedEvidence.ts";
+import { decodeCanonicalJournal } from "./proofRecord.ts";
 import type { RecoveryBundle } from "./soroban.ts";
 
 export const MAX_BUNDLE_FILE_BYTES = 64 * 1024; // 64 KB
@@ -21,7 +22,7 @@ const OPTIONAL_FIXED_HEX_BYTE_LENGTHS: Record<string, number> = {
   post_action_sig_hex: 2420,
 };
 
-function validateHexField(fieldName: string, value: unknown, expectedBytes?: number): string {
+export function validateHexField(fieldName: string, value: unknown, expectedBytes?: number): string {
   if (typeof value !== "string") {
     throw new Error(`Field "${fieldName}" must be a hex string.`);
   }
@@ -36,6 +37,33 @@ function validateHexField(fieldName: string, value: unknown, expectedBytes?: num
     );
   }
   return clean.toLowerCase();
+}
+
+/**
+ * The displayed account, the submitted key, and the proven journal must describe one account.
+ * Otherwise an edited file could show one address while spending another account's nonce.
+ */
+export function assertBundleIdentity(bundle: {
+  stellar_g_address: string;
+  ed25519_pubkey_hex: string;
+  journal_hex: string;
+  nonce: number;
+}): void {
+  const journal = decodeCanonicalJournal(bundle.journal_hex);
+  const rawKey = StrKey.decodeEd25519PublicKey(bundle.stellar_g_address);
+  const keyHex = Array.from(rawKey, (b) => b.toString(16).padStart(2, "0")).join("");
+  if (
+    keyHex !== bundle.ed25519_pubkey_hex ||
+    journal.ed25519_pubkey_hex !== bundle.ed25519_pubkey_hex ||
+    journal.stellar_g_address !== bundle.stellar_g_address
+  ) {
+    throw new Error(
+      'Fields "stellar_g_address", "ed25519_pubkey_hex", and "journal_hex" must describe the same account.'
+    );
+  }
+  if (journal.nonce !== bundle.nonce) {
+    throw new Error(`Field "nonce" (${bundle.nonce}) does not match the journal nonce (${journal.nonce}).`);
+  }
 }
 
 export function validateRecoveryBundle(raw: unknown): RecoveryBundle {
@@ -110,7 +138,7 @@ export function validateRecoveryBundle(raw: unknown): RecoveryBundle {
     normalizedHex[key] = validateHexField(key, val, expectedBytes);
   }
 
-  return {
+  const bundle: RecoveryBundle = {
     ...(record as unknown as RecoveryBundle),
     ...normalizedHex,
     stellar_g_address: record.stellar_g_address,
@@ -118,4 +146,6 @@ export function validateRecoveryBundle(raw: unknown): RecoveryBundle {
     registry_address: REGISTRY_V2_CONTRACT,
     network_passphrase: Networks.TESTNET,
   };
+  assertBundleIdentity(bundle);
+  return bundle;
 }
