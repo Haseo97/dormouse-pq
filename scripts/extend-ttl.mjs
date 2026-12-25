@@ -55,14 +55,30 @@ export const STARK_PIN_CONTRACT =
 export const STARK_REBIND_ACCOUNT =
   "GAQ5IO2WLHVAJQKUINPYAHFZLFNQOAOLZZWTOXIGCRXVYHYJDILPAJPF";
 
+// Example voting app (contracts/example-vote), reading RECOVERY_PIN_CONTRACT, and its two disposable members:
+// A was pinned before the cutoff ledger, B after it.
+export const EXAMPLE_VOTE_CONTRACT =
+  "CDVMUHGK22DISXDYEIFWMLZGW4CPTXNYN2ZBPNY3P6MW7N7GWETDTID3";
+export const EXAMPLE_VOTE_WASM_HASH =
+  "b78d32a831f1197b99ae8a19f66977650145f72858fbb35716b60599587ac8a9";
+export const EXAMPLE_VOTE_MEMBER_A =
+  "GDLU4NKNFCF3R6KR3HRNEUP6F7ZWNFHXO4YFPIUF3MDIRAXNF2AHRNCS";
+export const EXAMPLE_VOTE_MEMBER_B =
+  "GAG3C6CDQLRQI6SFL65I6YIPA4J2KSFJX3A2XHBPEE764OVQKFC2VADP";
+
 const SECONDS_PER_LEDGER = 5;
 const FALLBACK_EXTEND_TO = 120_000;
 const SAFETY_MARGIN_LEDGERS = 100;
-// Default absolute target ledger for the 11 STARK entries (past 31 January 2027).
+// Default absolute target ledger for the 11 STARK and 8 example app entries (past 31 January 2027).
 export const DEFAULT_STARK_TARGET_LEDGER = 7_083_268;
 // Stellar transaction fee is a u32 (max 4,294,967,295 stroops = ~429.5 XLM).
 // Keep a generous safety headroom so a single ExtendFootprintTTL tx never overflows u32.
 export const SAFE_MAX_TX_FEE_STROOPS = 2_500_000_000;
+
+/** STARK and example app entries are kept alive until one absolute ledger; core entries get the maximum TTL. */
+function hasTargetLedger(item) {
+  return Boolean(item.stark || item.example);
+}
 
 export function buildTtlLedgerKeys() {
   const verifierScAddr = Address.fromString(VERIFIER_CONTRACT).toScAddress();
@@ -79,6 +95,8 @@ export function buildTtlLedgerKeys() {
   const starkRebindPubkeyBytes = Buffer.from(
     StrKey.decodeEd25519PublicKey(STARK_REBIND_ACCOUNT)
   );
+  const exampleVoteScAddr = Address.fromString(EXAMPLE_VOTE_CONTRACT).toScAddress();
+  const exampleMemberBytes = Buffer.from(StrKey.decodeEd25519PublicKey(EXAMPLE_VOTE_MEMBER_A));
 
   return [
     {
@@ -335,6 +353,112 @@ export function buildTtlLedgerKeys() {
         })
       ),
     },
+    {
+      name: "Example Vote instance",
+      example: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: exampleVoteScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Example Vote WASM code",
+      example: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(EXAMPLE_VOTE_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "Example Vote 1 (GDLU4NKN...)",
+      example: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: exampleVoteScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Vote"),
+            xdr.ScVal.scvBytes(exampleMemberBytes),
+            xdr.ScVal.scvU32(1),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Example Vote 2 (GDLU4NKN...)",
+      example: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: exampleVoteScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Vote"),
+            xdr.ScVal.scvBytes(exampleMemberBytes),
+            xdr.ScVal.scvU32(2),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Example Vote Nonce (GDLU4NKN...)",
+      example: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: exampleVoteScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(exampleMemberBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Example Binding (GDLU4NKN...)",
+      example: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: registryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Binding"),
+            xdr.ScVal.scvBytes(exampleMemberBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Example Nonce (GDLU4NKN...)",
+      example: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: registryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(exampleMemberBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Example Pin record (GDLU4NKN...)",
+      example: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: recoveryPinScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Pin"),
+            xdr.ScVal.scvBytes(exampleMemberBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
   ];
 }
 
@@ -383,6 +507,7 @@ export async function inspectTtlEntries(server) {
       return {
         name: spec.name,
         stark: Boolean(spec.stark),
+        example: Boolean(spec.example),
         found: false,
         liveUntilLedger: null,
         ledgersRemaining: null,
@@ -398,6 +523,7 @@ export async function inspectTtlEntries(server) {
     return {
       name: spec.name,
       stark: Boolean(spec.stark),
+      example: Boolean(spec.example),
       found: true,
       liveUntilLedger,
       ledgersRemaining,
@@ -415,7 +541,7 @@ export function formatTtlTable(
   { starkTargetLedger = DEFAULT_STARK_TARGET_LEDGER } = {}
 ) {
   console.log(
-    `\n=== ${label} (latest ledger: ${latestLedger}, STARK target ledger: ${starkTargetLedger}) ===`
+    `\n=== ${label} (latest ledger: ${latestLedger}, STARK and example app target ledger: ${starkTargetLedger}) ===`
   );
   for (const r of rows) {
     if (!r.found) {
@@ -424,15 +550,15 @@ export function formatTtlTable(
     }
     const days = r.daysRemaining.toFixed(2).padStart(6);
     const dateShort = r.approxExpiryUtc.replace(".000Z", "Z");
-    const starkTag = r.stark
+    const targetTag = hasTargetLedger(r)
       ? r.liveUntilLedger >= starkTargetLedger
-        ? ` | STARK target ${starkTargetLedger} (OK)`
-        : ` | STARK target ${starkTargetLedger} (needs +${starkTargetLedger - r.liveUntilLedger})`
+        ? ` | target ${starkTargetLedger} (OK)`
+        : ` | target ${starkTargetLedger} (needs +${starkTargetLedger - r.liveUntilLedger})`
       : "";
     console.log(
       `  - ${r.name.padEnd(32)} | liveUntil=${r.liveUntilLedger} | remaining=${String(
         r.ledgersRemaining
-      ).padStart(7)} ledgers (~${days} d) | approx=${dateShort}${starkTag}`
+      ).padStart(7)} ledgers (~${days} d) | approx=${dateShort}${targetTag}`
     );
   }
 }
@@ -456,7 +582,7 @@ export function planTtlGroups(
   const starkSkipped = [];
 
   for (const spec of selectedSpecs) {
-    if (!spec.stark) {
+    if (!hasTargetLedger(spec)) {
       coreSpecs.push(spec);
       continue;
     }
@@ -564,12 +690,12 @@ function printUsage() {
       "  --source <alias>             Stellar CLI Testnet identity alias to pay fees.",
       "  --entries 1,2,...            Comma-separated 1-based entry indices to process.",
       "  --extend-to <ledgers>        Relative ledger TTL for core entries 1-11 (default: maxEntryTtl - 100).",
-      `  --stark-extend-to <ledger>   Absolute target ledger for STARK entries 12-22 (default: ${DEFAULT_STARK_TARGET_LEDGER},`,
-      "                               ~31 January 2027). STARK entries already at or above this ledger are skipped",
+      `  --stark-extend-to <ledger>   Absolute target ledger for entries 12-30 (default: ${DEFAULT_STARK_TARGET_LEDGER},`,
+      "                               ~31 January 2027). Entries already at or above this ledger are skipped",
       "                               with 0 fee; entries below it are extended in separate transaction(s) with",
       "                               relative extendTo = targetLedger - latestLedger.",
       "",
-      "Extends TTL for all 22 Dormouse Testnet Soroban entries (automatically splitting",
+      "Extends TTL for all 30 Dormouse Testnet Soroban entries (automatically splitting",
       "into multiple ExtendFootprintTTL transactions if a single batch exceeds the u32 safety budget):",
       "   1. Verifier instance           (CAE74...CFRM)",
       "   2. Verifier WASM code          (c9066...c5a8)",
@@ -593,6 +719,14 @@ function printUsage() {
       "  20. STARK Binding               (GAQ5IO2W...)",
       "  21. STARK Nonce                 (GAQ5IO2W...)",
       "  22. STARK Pin record            (GAQ5IO2W...)",
+      "  23. Example Vote instance       (CDVMU...TID3)",
+      "  24. Example Vote WASM code      (b78d3...c8a9)",
+      "  25. Example Vote 1              (GDLU4NKN...)",
+      "  26. Example Vote 2              (GDLU4NKN...)",
+      "  27. Example Vote Nonce          (GDLU4NKN...)",
+      "  28. Example Binding             (GDLU4NKN..., Registry v2)",
+      "  29. Example Nonce               (GDLU4NKN..., Registry v2)",
+      "  30. Example Pin record          (GDLU4NKN..., Recovery Pin)",
     ].join("\n")
   );
 }
@@ -811,7 +945,7 @@ async function main() {
     ).toFixed(2)} days)`
   );
   console.log(
-    `STARK (12-22) target ledger=${starkExtendToLedger} (default ${DEFAULT_STARK_TARGET_LEDGER}, ~2027-01-31) -> relative extendTo=${starkRelativeExtendTo} ledgers (~${(
+    `STARK and example app (12-30) target ledger=${starkExtendToLedger} (default ${DEFAULT_STARK_TARGET_LEDGER}, ~2027-01-31) -> relative extendTo=${starkRelativeExtendTo} ledgers (~${(
       (starkRelativeExtendTo * SECONDS_PER_LEDGER) /
       86_400
     ).toFixed(2)} days from latest ledger ${before.latestLedger})`
@@ -860,7 +994,7 @@ async function main() {
 
   if (plan.starkSkipped.length > 0) {
     console.log(
-      `\nSTARK entries already at or above target ledger ${plan.starkTargetLedger} (skipped, extendTo=0, fee=0 stroops / 0.0000 XLM):`
+      `\nSTARK and example app entries already at or above target ledger ${plan.starkTargetLedger} (skipped, extendTo=0, fee=0 stroops / 0.0000 XLM):`
     );
     for (const item of plan.starkSkipped) {
       console.log(
@@ -892,7 +1026,7 @@ async function main() {
 
   if (plan.starkToExtend.length > 0) {
     console.log(
-      `\n${simulateOnly ? "Simulating" : "Submitting"} separate STARK ExtendFootprintTTL for ${
+      `\n${simulateOnly ? "Simulating" : "Submitting"} separate STARK and example app ExtendFootprintTTL for ${
         plan.starkToExtend.length
       } entries (target ledger=${plan.starkTargetLedger}, relative extendTo=${
         plan.starkExtendTo

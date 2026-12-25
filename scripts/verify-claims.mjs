@@ -15,7 +15,12 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import {
+  EXAMPLE_VOTE_CONTRACT,
+  EXAMPLE_VOTE_MEMBER_A,
+  EXAMPLE_VOTE_MEMBER_B,
+  EXAMPLE_VOTE_WASM_HASH,
   RECORDED_ACCOUNT,
+  RECOVERY_PIN_CONTRACT,
   RECOVERY_PIN_WASM_HASH,
   REGISTRY_V2_CONTRACT,
   REGISTRY_V2_WASM_HASH,
@@ -63,6 +68,12 @@ const EXPECTED_STARK_REGISTRY_ID = crypto
   .createHash("sha256")
   .update(STARK_RECOVERY_CONTRACT, "utf8")
   .digest("hex");
+
+const EXAMPLE_VOTE_CUTOFF_LEDGER = 6439690;
+const EXAMPLE_VOTE_TXS = [
+  ["Example app: old-key vote tx before the cutoff", "3b730b472e3bc75a4ce5befe0eac774180b122079ce1e162da95d7de4520f91e"],
+  ["Example app: new-key vote tx after the cutoff", "9e7d76e672a4daa38359e0c15223b7c34f2063551a5b145269fb32116e562891"],
+];
 
 const TTL_WARN_DAYS = 2;
 
@@ -430,13 +441,51 @@ async function main() {
     }
   }
 
-  // 8. TTL remaining for all 22 entries (11 original + 11 STARK >= 7,083,268)
+  // 8. Example voting app: fixed configuration, both votes, and pins on each side of the cutoff
+  await checkContractAndWasm(server, "Example Vote", EXAMPLE_VOTE_CONTRACT, EXAMPLE_VOTE_WASM_HASH);
+  for (const [label, txHash] of EXAMPLE_VOTE_TXS) {
+    await checkTxSuccess(server, label, txHash);
+  }
+  const [memberA, memberB] = [EXAMPLE_VOTE_MEMBER_A, EXAMPLE_VOTE_MEMBER_B].map((account) =>
+    xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(account)))
+  );
+  const readExample = (method, args) => simulateReadOnly(server, EXAMPLE_VOTE_CONTRACT, method, args);
+  const readPinnedAt = async (member) =>
+    (await simulateReadOnly(server, RECOVERY_PIN_CONTRACT, "get_pin", [member]))?.pinned_at_ledger;
+  const equals = (expected) => ({ expected: `${expected}`, ok: (value) => value === expected });
+  for (const [label, read, { expected, ok }] of [
+    ["get_pin_contract", () => readExample("get_pin_contract"), equals(RECOVERY_PIN_CONTRACT)],
+    ["get_cutoff_ledger", () => readExample("get_cutoff_ledger"), equals(EXAMPLE_VOTE_CUTOFF_LEDGER)],
+    ["get_vote, member A, proposal 1", () => readExample("get_vote", [memberA, xdr.ScVal.scvU32(1)]), equals(true)],
+    ["get_vote, member A, proposal 2", () => readExample("get_vote", [memberA, xdr.ScVal.scvU32(2)]), equals(false)],
+    ["get_nonce, member A", async () => Number(await readExample("get_nonce", [memberA])), equals(1)],
+    [
+      "member A pinned at or before the cutoff",
+      () => readPinnedAt(memberA),
+      { expected: `<= ${EXAMPLE_VOTE_CUTOFF_LEDGER}`, ok: (ledger) => ledger <= EXAMPLE_VOTE_CUTOFF_LEDGER },
+    ],
+    [
+      "member B pinned after the cutoff",
+      () => readPinnedAt(memberB),
+      { expected: `> ${EXAMPLE_VOTE_CUTOFF_LEDGER}`, ok: (ledger) => ledger > EXAMPLE_VOTE_CUTOFF_LEDGER },
+    ],
+  ]) {
+    try {
+      const actual = await read();
+      const passed = ok(actual);
+      report(passed ? "PASS" : "FAIL", `Example app: ${label}`, passed ? `${actual}` : `expected ${expected}, got ${actual}`);
+    } catch (err) {
+      report("FAIL", `Example app: ${label}`, err.message);
+    }
+  }
+
+  // 9. TTL remaining for all 30 entries (11 original + 11 STARK and 8 example app >= 7,083,268)
   try {
     const ttl = await inspectTtlEntries(server);
     for (const row of ttl.rows) {
       if (!row.found) {
         report("FAIL", `TTL: ${row.name}`, "MISSING / ARCHIVED");
-      } else if (row.stark && row.liveUntilLedger < STARK_MIN_TTL_LEDGER) {
+      } else if ((row.stark || row.example) && row.liveUntilLedger < STARK_MIN_TTL_LEDGER) {
         report(
           "FAIL",
           `TTL: ${row.name}`,
