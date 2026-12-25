@@ -9,9 +9,21 @@
 
 **In plain words:** if you still have the secret key or recovery phrase of an old Stellar account, Dormouse lets you prove it without revealing it, and records a new quantum-resistant key for that account (Testnet prototype).
 
-**Demo video (2:44):** https://x.com/alberngdri/status/2133493208009392283 (recorded Dec 17, before Recovery Pin, ML-DSA key saving, and the Stage 3 STARK path were added; the 7 attack checks are live Testnet simulations)
+**Demo video (2:44):** https://x.com/alberngdri/status/2133493208009392283 (recorded Dec 17, before Recovery Pin, ML-DSA key saving, the Stage 3 STARK path, and the example app were added; the 7 attack checks are live Testnet simulations)
 
 **Run it locally:** see [How to Run](#how-to-run).
+
+## What Works Today
+
+This runs on Testnet with Stage 1 (Protocol 30) only. It does not wait for Stage 2 or Stage 3.
+
+| Works today | Needs a protocol change |
+|---|---|
+| Prove that you own an old account without revealing its seed | Sign classic transactions with the new key |
+| Record and pin a new ML-DSA-44 key for that account | Move the old account's XLM with the new key |
+| Use that key in an app that no longer accepts the old one ([example](#example-app-voting-after-the-old-key-is-retired)) | |
+
+**Why do it early?** A pin stores the ledger in which it was made, and nobody can backdate it. An app that trusts only pins made by its cutoff will refuse a later one.
 
 ## For Judges: Verify in 60 Seconds
 
@@ -23,8 +35,8 @@
 - **If a demo bundle is already used:** every bundle in this repository is public, so anyone can submit one. The web demo then loads an unspent Judge bundle or STARK spare, and `npm run verify` reports `WARN` while an unspent one is left.
 - **Check any address:** The `ⓘ` button looks up Mainnet dormancy (read-only) or Testnet Registry v2 status.
 - **Mainnet is blocked by design (unaudited):** the CLI refuses the Mainnet passphrase and any seed or phrase whose account exists on Mainnet ([tests](./scripts/prove-recovery.test.mjs)). Registry v2 rejects proofs for another network with `#11` ([tests](./contracts/recovery-registry/src/test.rs)). The web demo rejects bundles marked for Mainnet ([tests](./web/tests/validateBundle.test.mjs)) and submits to Testnet only.
-- **Run the checks:** `./check.sh` (offline, see [Running Tests](#running-tests); add `--with-stark` for STARK tests) and `cd scripts && npm ci && npm run verify` (51 on-chain claims, non-mutating, no key).
-- **Stage 3 STARK prototype (no Groth16):** In web **Section 04b**, click **Simulate STARK on Testnet** (`demo/stark-demo-bundle.json`) and **Run All 8 STARK Attack Checks**, or build `stark/prover` (`cd stark/prover && cargo build --release`) and run `node scripts/prove-recovery.mjs --stark --random-demo --out my-stark-bundle.json` locally, then load the file with **Upload STARK bundle** in Section 04b (simulate only). On the benchmark laptop (WSL2), a clean release build from an empty Cargo cache takes **`~47 s`** (crate downloads + `stwo` git fetch + compile, plus **`~18 s`** if installing `nightly-2026-01-15`; a no-change rebuild takes `0.10 s`), while each proof takes **`~1.1–1.7 s`**.
+- **Run the checks:** `./check.sh` (offline, see [Running Tests](#running-tests); add `--with-stark` for STARK tests) and `cd scripts && npm ci && npm run verify` (70 on-chain claims, non-mutating, no key).
+- **Stage 3 STARK prototype (no Groth16):** In web **Section 04b**, click **Simulate STARK on Testnet** and **Run All 8 STARK Attack Checks**. To use your own proof, build the prover (`cd stark/prover && cargo build --release`), run `node scripts/prove-recovery.mjs --stark --random-demo --out my-stark-bundle.json` from the repository root, and load the file with **Upload STARK bundle** (simulate only). On our laptop, a clean build takes **`~47 s`** (plus **`~18 s`** to install the pinned nightly toolchain) and each proof **`~1.1–1.7 s`**.
 - **Recorded recovery TX:** [`2b7fc90c...`](https://stellar.expert/explorer/testnet/tx/2b7fc90cd8ac53dea8a98a2c37c32e3af18590ee779407bb030ac6df4f317675) (Registry v2, Ledger `6293375`, `nonce 0 -> 1`) and [`ec49c4c0...`](https://stellar.expert/explorer/testnet/tx/ec49c4c0ece553edaf6aeab4961c406e04fea9c43dcc49a8a5556fc8ee4c99d7) (Stage 3 STARK, Ledger `6399939`, `nonce 0 -> 1`).
 
 ---
@@ -42,7 +54,7 @@ In the Stellar Development Foundation's [Introducing the Quantum Preparedness Pl
 ### Adoption Path Across Stage 2 and Stage 3
 - **Stage 1 (Live today — Protocol 30 / CAP-87):** Dormouse proves end-to-end feasibility on Soroban today using native `ml_dsa_44_verify` and records `G -> ML-DSA-44` bindings in `RecoveryRegistryContract`.
 
-  **Why bind before Stage 2?** A binding is an early on-chain attestation: `bound_at_ledger` records when it was made, so later systems can choose to trust only bindings made before a cutoff date, ahead of any practical quantum attack on Ed25519 or Groth16. Any Soroban contract can already read it with `get_binding_by_g`, so opt-in pre-registration, claim or vault contracts could use it before native PQ signers exist. No such integration exists yet, this is Testnet only, and Registry v2 still allows re-binding (see Recovery Pin Overlay).
+  **Why bind before Stage 2?** A binding is an early on-chain attestation: `bound_at_ledger` records when it was made, so later systems can choose to trust only bindings made before a cutoff date, ahead of any practical quantum attack on Ed25519 or Groth16. Any Soroban contract can already read it with `get_binding_by_g`, so opt-in pre-registration, claim or vault contracts could use it before native PQ signers exist. One [example app](#example-app-voting-after-the-old-key-is-retired) of our own does this on Testnet, through Recovery Pin. No outside app uses it yet, and Registry v2 still allows re-binding (see Recovery Pin Overlay).
 
 - **Stage 2 (Targeted Q1 2027 — native PQ signers for classic accounts):** Once Stellar Core enables attaching ML-DSA signers directly to classic `G...` accounts, the exact same **196-byte canonical journal layout** (`version | ed25519_pubkey | stellar_g_address | pq_pubkey_hash | network_id | target_id | nonce`) and **ML-DSA proof-of-possession check** can back a protocol operation or host-assisted recovery path that adds the bound PQ signer directly onto the classic account (replacing registry storage with native signer rotation).
 - **Stage 3 (Ed25519 deprecation / freeze):** When legacy Ed25519 transaction authorization is retired, the outer BN254 Groth16 verifier is the **only** component that needs to be swapped for a **native post-quantum ZK verifier** (e.g., STARK/FRI host verification in Stellar Core / Soroban); the SHA-512 seed-preimage statement, canonical journal binding, and CAP-87 ML-DSA proof-of-possession remain unchanged. The [Stage 3 STARK prototype](#stage-3-path-prototype-s-two-stark-no-groth16) demonstrates one such replacement running today as a Soroban WASM contract (not a native host function), while revealing the Ed25519 private scalar and therefore applying after Ed25519 is retired. SDF says it would be prepared by Q2 2027 to deprecate Ed25519 and to offer a recovery mechanism for accounts that do not migrate in time, and names a zero-knowledge proof of secret-key ownership as one option ([update](https://stellar.org/blog/foundation-news/stellars-quantum-preparedness-update)). This is a readiness target, not a retirement date.
@@ -66,21 +78,9 @@ Measured directly from SDF's public BigQuery **Hubble** dataset (`` `crypto-stel
 | **Total (`master_weight > 0`, live deduplicated)** | **`10,523,149`** | **`47,531,386,129.45`** | **`1,202,870`** | **`100.00%`** |
 
 ### Methodology & Upper-Bound Caveats
-- **This is an upper bound, not a count of "lost accounts":** `sequence_time` updates only when an account acts as a **transaction source** (or executes `Bump Sequence`). An account can still be active as an **operation source** (for example, submitted through a channel account) or as a **signer** on another account without touching its own `sequence_time`. Moreover, **dormant ≠ lost** — many long-inactive accounts with substantial XLM balances are deliberate **cold storage**, institutional reserves, or long-term holdings.
-- **Post-Protocol-19 never-sent accounts are excluded from dormancy:** The `2,701,955` accounts (`8.54B XLM`) in `never_sent_created_after_p19` were created on or after `2022-06-08 15:00 UTC` with `sequence_time = 1970-01-01` (never used as a transaction source) and are reported separately rather than counted as dormant.
-- **`master_weight = 0` accounts are excluded:** `814,146` live accounts (`57.06B XLM` total) have `master_weight = 0` and are excluded from the primary counts, including a single locked account holding **~55.44B XLM** (SDF's 2019 burn account).
-- **XLM balances only:** `accounts_current.balance` covers native **XLM** only; issued assets (USDC, EURC, RWAs, etc.) live in `trust_lines` and are not included.
-
-### Live Address Dormancy Checker
-
-<details>
-<summary>Details: Horizon classification rules, Protocol 19 ledger cutoff, and CSP note</summary>
-
-- The web demo's read-only **Dormancy & Recovery Checker** (FAB ⓘ or `"Check any G-address →"`) applies the same cohort thresholds (`active_within_1y`, `no_outgoing_gt_1y`, `no_outgoing_gt_3y`, `no_outgoing_since_p19`, `never_sent_created_after_p19`, `master_weight = 0` excluded, `> 100 XLM` flag) to any public Mainnet `G...` address via public Horizon (`GET https://horizon.stellar.org/accounts/{G}`), with a separate **Testnet — Registry v2** tab for `get_binding_by_g` / `get_nonce`.
-- **Classification rules:** Uses `sequence_time` (never `last_modified_time`, which changes on incoming payments). When `sequence_time` is absent or `"0"`, the approximate creation ledger is decoded via `BigInt(sequence) >> 32n` (caveat: `bump_sequence` can shift `sequence`) and compared against the first Protocol 19 Mainnet ledger **`41232715`** (closed `2022-06-08 15:00:07 UTC`; source: stellar.expert [`41232714`](https://stellar.expert/explorer/public/ledger/41232714) [Protocol 18] and [`41232715`](https://stellar.expert/explorer/public/ledger/41232715) [Protocol 19]) rather than `/operations?order=asc`, because public Horizon does not keep full operation history.
-- **Same upper-bound caveats & CSP note:** Results remain an upper-bound transaction-source signal (an account can still act as an operation source or signer elsewhere; dormant ≠ lost; native XLM only). The web CSP `connect-src` includes `https://horizon.stellar.org` solely for this read-only lookup; secret keys (`S...`) and recovery phrases are blocked locally before any request is sent.
-
-</details>
+- **This is an upper bound, not a count of "lost accounts":** `sequence_time` only shows when an account was last a **transaction source**. An account can still be active as an operation source or as a signer, and many quiet accounts are deliberate **cold storage**.
+- **Excluded from the dormant count:** accounts created after Protocol 19 that never sent a transaction (shown separately in the table), and `814,146` accounts with `master_weight = 0`, including SDF's 2019 burn account (**~55.44B XLM**). Only native **XLM** is counted.
+- **Check one address:** the `ⓘ` button in the web demo applies the same groups to any Mainnet `G...` address (read-only). The rules are in [`scripts/market/README.md`](./scripts/market/README.md).
 
 ---
 
@@ -154,6 +154,31 @@ Some files contain private key data on purpose. Never reuse any of it.
   6. The recorded account `GDAYWOPT...` was bound before the CLI saved keys, so only its recorded sample signature can be verified.
   7. The two instances are independent. A pin for one registry does not affect the other registry, so an app must choose which one it trusts.
 
+### Example App: Voting After the Old Key Is Retired
+
+`contracts/example-vote/` is a small voting contract on Testnet. We wrote it to show how an app can use a Dormouse recovery. No outside app uses it yet. The demo uses disposable Testnet accounts to simulate old accounts.
+
+**How it works:** The app stores a list of members and a cutoff ledger. Up to the cutoff, a member can vote with the old `G...` key. After it, the app refuses that key. An ML-DSA-44 key from a recovery works if Recovery Pin recorded it at or before the cutoff. Each vote signed with the new key is tied to one network, contract, member, proposal, choice, and nonce, so it cannot be changed, reused elsewhere, or sent twice.
+
+| When | Action | Result | Evidence |
+|---|---|---|---|
+| Before the cutoff | Member A votes with the old key | Accepted, `789,665` CPU insns | [TX](https://stellar.expert/explorer/testnet/tx/3b730b472e3bc75a4ce5befe0eac774180b122079ce1e162da95d7de4520f91e) |
+| After the cutoff | Member A votes with the old key | Rejected, `OldKeyDisabled (#2)` | Simulation |
+| After the cutoff | Member A votes with the recovered key | Accepted, `3,126,286` CPU insns | [TX](https://stellar.expert/explorer/testnet/tx/9e7d76e672a4daa38359e0c15223b7c34f2063551a5b145269fb32116e562891) |
+| After the cutoff | The same signed vote is sent again | Rejected, `NonceMismatch (#6)` | Simulation |
+| After the cutoff | The signature has one changed byte | Rejected by the CAP-87 host check | Simulation |
+| After the cutoff | Member B recovers and pins too late, then votes | Rejected, `PinnedTooLate (#4)` | [Pin TX](https://stellar.expert/explorer/testnet/tx/8b31c3ff2b7dda586c9c8f1de26779046fe373680bfb9e38a16ed6846f5ddd59), vote simulated |
+
+**Why it reads the pin directly:** The app calls `get_pin` and compares the ledger itself. It does not use `status` or `verify_pinned_signature`, because a later re-bind would lock the real owner out there (limit 4 above).
+
+**Why not register a new key in the app directly?** For a single app, that is simpler. Dormouse helps when one recovery should work in many apps, including apps the owner never contacted before the cutoff.
+
+**Limits:**
+- The app must choose a cutoff before quantum attacks are practical, and nobody knows that date.
+- If a seed leaks before the cutoff, a thief can still bind first.
+- An owner without a pin at the cutoff loses the vote, and a lost ML-DSA key cannot be replaced.
+- The contract is unaudited and runs on Testnet only.
+
 ---
 
 ## Stage 3 Path Prototype: S-two STARK, No Groth16
@@ -162,14 +187,13 @@ Alongside Registry v2, `stark/` implements a Stage 3 recovery path on Stellar Te
 
 - **What it proves:** `clamp(SHA-512(seed)[0..32]) == scalar` inside a 256-row S-two Circle STARK AIR, paired with on-chain `ed25519_verify` proving `scalar * B == ed25519_pubkey`.
 - **Shared with Registry v2:** The exact 196-byte canonical journal (`crates/pq-recovery-core`) and native CAP-87 ML-DSA-44 ownership check (`ml_dsa_44_verify` under `b"stellar-pq-recovery-v1"`).
-- **What differs:** `StarkVerifierContract` (`CDXIXI3DD5D722D3DZTE275J73F5MONCDV5Y6HRISYNQHWVY6RKEYD53`, `115,020 B` Soroban WASM) checks an S-two hash-based proof directly: circle FRI over `M31` (`QM31` challenges), using **Keccak-256** (`env.crypto().keccak256`) for both Merkle commitments (`SorobanKeccakHasher`) and the Fiat-Shamir channel/grinding (`SorobanKeccakChannel`), with `SHA-256` for the journal context digest.
-- **Live Testnet contracts & measurements:** `StarkRecoveryContract` [`CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI`](https://stellar.expert/explorer/testnet/contract/CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI) · live `register_recovery` TX [`ec49c4c0…99d7`](https://stellar.expert/explorer/testnet/tx/ec49c4c0ece553edaf6aeab4961c406e04fea9c43dcc49a8a5556fc8ee4c99d7) (Ledger `6,399,939`, disposable account `GA5TNKXP…HZLQ`): `130,601,560` CPU (`32.7%` of 400M), `88,292 B` TX size (`66.8%` of 132,096 B), `510,723` stroops (`0.0510723 XLM`), `83,660 B` proof, `1.06 s` proving (`~166 MiB` peak memory; `~47 s` clean release build with crate downloads, plus `~18 s` if installing `nightly-2026-01-15`).
-- **Verifier optimization:** The verifier was optimized without changing the proof format, which lowered live CPU from `260,175,069` (`65.0%`) to `130,601,560` (`32.7%`); see [Verifier CPU Optimization](./docs/stark-path.md#35-verifier-cpu-optimization).
-- **Query-phase parameter estimate (`j96_b8_q22_p16`):** About 99 bits in the proven Johnson regime, by our own rough count of the query phase: (log_blowup/2 − 0.22) bits per query plus grinding (22 queries, log blowup 8, 16 grinding bits). This is not a formal analysis and has not been reviewed. Error terms that depend on the field size are not computed. S-two's own formula (log_blowup × queries + grinding) relies on an up-to-capacity conjecture that has known counterexamples (ePrint 2025/2046, 2026/782).
+- **What differs:** `StarkVerifierContract` (`CDXIXI3DD5D722D3DZTE275J73F5MONCDV5Y6HRISYNQHWVY6RKEYD53`, `115,020 B` Soroban WASM) checks an S-two hash-based proof directly, using Keccak-256 for the Merkle commitments and the Fiat-Shamir channel.
+- **Live on Testnet:** `StarkRecoveryContract` [`CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI`](https://stellar.expert/explorer/testnet/contract/CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI) · `register_recovery` TX [`ec49c4c0…99d7`](https://stellar.expert/explorer/testnet/tx/ec49c4c0ece553edaf6aeab4961c406e04fea9c43dcc49a8a5556fc8ee4c99d7): `130,601,560` CPU (`32.7%` of the 400M limit, down from `65.0%` before [optimization](./docs/stark-path.md#35-verifier-cpu-optimization)), `88,292 B` TX size (`66.8%` of the limit), `1.06 s` proving.
+- **Security estimate (`j96_b8_q22_p16`):** About 99 bits in the proven Johnson regime, by our own rough count of the query phase. This is not a formal analysis and has not been reviewed ([details](./docs/stark-path.md#31-query-phase-estimate-in-the-proven-johnson-regime)).
 - **Limitations:**
   - **Not a drop-in replacement for the Groth16 path:** it reveals the Ed25519 scalar (the Ed25519 private key) on-chain, which is acceptable exclusively after Ed25519 is retired, and here exclusively for disposable Testnet accounts.
-  - **Blinding:** uses random padding rows and `rho` columns following the idea of `zk_blinding` in StarkWare's proving repository; tested with rank and seed-swap tests (`stark/prover/src/blinding_tests.rs`), without a formal proof.
-  - **Pinned upstream:** S-two is pinned to commit `d5a6afa9`, with 15 changed vendor files and 1 added. Unaudited, Testnet prototype.
+  - **Blinding:** the seed-hiding method follows the idea of `zk_blinding` in StarkWare's proving repository. It is tested (`stark/prover/src/blinding_tests.rs`) but has no formal proof.
+  - **Modified upstream:** S-two is pinned to commit `d5a6afa9` with [local changes](./docs/stark-path.md#34-vendored-s-two-pin--modified-files). Unaudited, Testnet prototype.
   - **Recovery Pin:** STARK bindings are covered by their own pin instance (`CD4TZC7G…FEJO`), with the limits listed in [Recovery Pin Overlay](#recovery-pin-overlay-eip-8425-seed-path-closure).
   - Recovering a real classic account would need a protocol rule. This contract cannot move a classic account's funds; it is a working reference for that design.
 
@@ -193,18 +217,7 @@ ed25519_pubkey == Ed25519_basepoint * clamp(SHA-512(seed)[0..32])
   - `registry_id: [u8; 32]` (32 B = `SHA-256(current_contract_C_address)`) — prevents cross-registry replay
   - `nonce: u64` (8 B big-endian, per-account counter starting at `0`) — prevents same-contract replay
 - **Proof-of-Possession (CAP-87):** The applicant must also sign the exact 196-byte canonical journal with their new ML-DSA-44 private key under FIPS 204 context `b"stellar-pq-recovery-v1"`, verified natively on-chain via `env.crypto().ml_dsa_44_verify`.
-
-### Nonce vs. Expiring Challenge Design Decision
-
-<details>
-<summary>Details: Why Dormouse uses a monotonic nonce instead of an expiring challenge</summary>
-
-This contract uses a **monotonic per-account `nonce` (`0 -> 1 -> ...`)** without an expiration ledger (`valid_until_ledger`):
-- **Why replay & front-running remain closed:** Every successful registration increments `nonce` on-chain, permanently invalidating the consumed bundle; front-running is blocked because `ml_dsa_pubkey_hash` is cryptographically bound inside the ZK journal and signed by the ML-DSA-44 key.
-- **Why no expiration fits dormant recovery:** Local CPU proving takes ~5.5–7 minutes (and users may prove offline on an air-gapped machine before moving the public bundle online). Short expiration windows risk expiring proofs mid-workflow.
-- **Explicit trade-off:** An unsubmitted bundle remains valid until `nonce` advances. If a public bundle leaks before submission, a third party still **cannot** redirect recovery to their own ML-DSA key — at worst they can submit the victim's own bundle early to bind the victim's own ML-DSA key.
-
-</details>
+- **Why a nonce and no expiry date:** Each registration raises the account's on-chain nonce, so a used bundle cannot be replayed. There is no deadline because proving takes minutes and may happen offline. The trade-off is that an unsubmitted bundle stays valid until the nonce advances. Someone who finds it can only submit it for the owner's own ML-DSA key ([details](./docs/checkpoint-3a-hardening.md#2-design-decision-recommendation-nonce-vs-expiring-challenge)).
 
 ---
 
@@ -243,12 +256,13 @@ All transactions below are live on **Stellar Testnet** (`Test SDF Network ; Sept
 | **`RecoveryPinContract` for the STARK registry** | Contract: [`CD4TZC7GGGARIY375W26W3HEHRBHZZJU5EYTRZA7MUCPNTIJMKBIFEJO`](https://stellar.expert/explorer/testnet/contract/CD4TZC7GGGARIY375W26W3HEHRBHZZJU5EYTRZA7MUCPNTIJMKBIFEJO) <br> Deploy TX: [`e5661f83…3c60`](https://stellar.expert/explorer/testnet/tx/e5661f8388cc27a6ada28ac1a8e61f184fa0b90075a8e8140e7586c832863c60) (Ledger `6400360`) | Same `8,278 B` WASM as the Registry v2 pin (`853,118` CPU insns, `30,708` stroops), pointed at `CCVH…XPUI` |
 | **Live STARK `pin` (`GA5TNKXP…HZLQ`, `nonce = 0`)** | TX: [`081a209c…412d`](https://stellar.expert/explorer/testnet/tx/081a209cf521eb36c1f7ceb66794bea27a283acf0e421b4ccf5f6adadad2412d) (Ledger `6400368`) | `SUCCESS` (`Pinned`) — `1,188,976` CPU insns, `44,741` stroops; simulated `verify_pinned_signature` valid = `true` (`2,982,421` insns), tampered = rejected |
 | **Live STARK re-bind demo (`GAQ5IO2W…AJPF`, disposable, we play both sides)** | Owner bind: [`33e5058f…20b2`](https://stellar.expert/explorer/testnet/tx/33e5058f9203df5f4b82340329e1d5858b64fae7fe359711f5b5fe26d90620b2) · `pin`: [`881637a3…85e9`](https://stellar.expert/explorer/testnet/tx/881637a30ff90a0430cd4aec151d614bfe95c947198fa3a5dafa5635171685e9) · second bind from the same seed: [`49a9d1d4…2d6b`](https://stellar.expert/explorer/testnet/tx/49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b) | Registry accepts the second key (`nonce = 1`); pin status `Rebound`, and `verify_pinned_signature` returns `#6` for both keys (simulated) |
+| **`ExampleVoteContract` ([example app](#example-app-voting-after-the-old-key-is-retired))** | Contract: [`CDVMUHGK22DISXDYEIFWMLZGW4CPTXNYN2ZBPNY3P6MW7N7GWETDTID3`](https://stellar.expert/explorer/testnet/contract/CDVMUHGK22DISXDYEIFWMLZGW4CPTXNYN2ZBPNY3P6MW7N7GWETDTID3) <br> Deploy TX: [`f119c7413ff662e7d2f748f7d5698f3c8c2cf55d993bb1ac12626e0cb2a40c05`](https://stellar.expert/explorer/testnet/tx/f119c7413ff662e7d2f748f7d5698f3c8c2cf55d993bb1ac12626e0cb2a40c05) (Ledger `6439452`) | `9,108 B` WASM, SHA-256 `b78d32a831f1197b99ae8a19f66977650145f72858fbb35716b60599587ac8a9`; cutoff ledger `6439690`; reads the Registry v2 pin instance `CCXK2NKJ…WFZD` |
 | **Live v2 Attack Checks (on `CCN7EQRN...2O4V`)** | Front-run ML-DSA pubkey swap (`#10 ML_DSA_KEY_MISMATCH`), corrupt ML-DSA sig (`CAP-87 Error(Crypto, InvalidInput)`), tampered Groth16 seal (`#2 INVALID_ZK_PROOF`), and post-bind replay of `GDAYWOPT...` (`#13 NONCE_MISMATCH`) | All 4 rejected on live Stellar Testnet (`scripts/testnet-e2e-verify.mjs`) |
 | **`RecoveryRegistryContract` v1 (Checkpoint 2 archive)** | Contract: `CAJ4YYD3A32FY5MK5YLS2ZIATWOV2RIKI6H3VUJZOZMABFXY4UBGOS4S` <br> `register_recovery`: `0002a12b6378fc27800e77f72abd529f0e4fa723a03997c5f685a39874cec494` <br> `verify_bound_signature`: `c657a2e183723c1d3622098b286e74bd8f631a519eea47732af80c7190e93d0f` | `SUCCESS` (`37,107,074` insns / `2,344,137` insns) |
 | **Live direct Groth16 seed proof verify (`GAA6NLZC...RE32CTV`)** | TX: `c3898067e2e39a2d00fa1ea15579de536e82824831d1fbcbcf16c88b4e8281c1` (Ledger `6292647`) | `SUCCESS` — `34,302,959` CPU insns, `12,470` stroops |
 | **Live CAP-87 ML-DSA-44 spike (`CBMOJOFY...R3H4YVVJ`)** | TX: `9dee8081bd9b5f43063a37bf543aa384cbc867cd9cf5f40314f6ea7d8edc2614` (Ledger `6291979`) | `SUCCESS` (`true`) — `2,057,268` CPU insns, `10,523` stroops |
 
-**Testnet TTL keep-alive:** Stellar Testnet defaults new persistent entries to ~7 days (`minPersistentTtl = 120,960` ledgers). All 22 active entries (11 Groth16 / Recovery Pin entries live until Ledgers `9,490,658–9,490,660`, plus 11 Stage 3 STARK entries — verifier code & instance, recovery code & instance, pin instance, and the Binding, Nonce & Pin of `GA5TNKXP…` and `GAQ5IO2W…` — live until Ledgers `7,083,270–7,083,373`, past 31 January 2027, verified via RPC `getLedgerEntries`) are managed via `cd scripts && npm run extend-ttl -- --source <identity>`, and `cd scripts && npm run ttl:check` prints remaining TTLs and targets from RPC. By default, the 11 STARK entries target ledger `7,083,268` (31 January 2027) in separate transactions and are skipped with `0` fee once funded past that ledger (override with `--stark-extend-to <ledger>`).
+**Testnet TTL keep-alive:** New persistent entries on Testnet live for about 7 days by default. All 31 entries used here were extended past 31 January 2027. `cd scripts && npm run ttl:check` prints the remaining time from RPC, and `npm run extend-ttl -- --source <identity>` extends them.
 
 Stellar Testnet is reset periodically. If a reset happens during judging, explorer links and live simulations stop working until the contracts are redeployed at the same addresses.
 
@@ -272,12 +286,7 @@ npm run dev
 
 Then open the address it prints (`http://localhost:5173` by default).
 
-In the web demo you can:
-- Click **Simulate on Testnet** (read-only `simulateTransaction` showing live CPU instructions & fee estimate; nonce stays `0` so it can be repeated). The official demo bundle (`GD5BDZ...`) stays **simulate-only** so `nonce = 0` stays unspent.
-- **Try a real submit** by selecting an **Available** bundle from the **Judge bundles** picker (`Judge #1`–`Judge #5`, each usable once on Testnet via an ephemeral in-memory Friendbot fee-payer; switches to a live `#13 NONCE_MISMATCH` replay demo once consumed) or by uploading your own CLI-generated bundle.
-- **Download proof record (`.json`)** after any successful Simulate, Submit, or `verify_bound_signature` (`schema: "dormouse-proof-record/1"` containing decoded 196-byte journal fields, contract/image IDs, CPU instructions, fee, and tx hash/explorer link when submitted).
-- Run all **7 live Testnet attack checks** (front-running `#10`, replay `#13`, account spoofing `#9`, cross-network `#11`, cross-registry `#12`, CAP-87 corrupt ML-DSA sig, tampered Groth16 seal `#2`).
-- Test post-recovery **`verify_bound_signature`** (CAP-87 ML-DSA-44) live against recorded Testnet binding `GDAYWOPT...K3ZOIXAW` (or any newly bound uploaded/judge bundle).
+You can simulate the official bundle (it stays **simulate-only**, so its nonce stays `0`), submit an **Available** Judge bundle or your own CLI bundle, run the attack checks, test `verify_bound_signature`, and download a proof record (`.json`) after each successful run. Submitting uses a temporary Friendbot account to pay the fee, so no wallet is needed.
 
 Or verify the demo bundle from the CLI without consuming its nonce (judges do **not** need a CLI identity if using the web demo at https://dormouse-pq.vercel.app above; for CLI verification, create a funded Testnet identity via Stellar CLI first):
 
@@ -324,7 +333,7 @@ node scripts/sign-action.mjs --key my-recovery-bundle.pq-key.json --message "aut
 - **Pinned guest binary and pre-proving checks:** The prover embeds `zkvm/artifacts/pq-recovery-guest.bin` (SHA-256 `8592b2b07c0a2702581d79f4f6bdf585cb982c2752d0d1dcea4bb6567904749f`, `IMAGE_ID` `2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8`) and refuses to run if the ID differs. Before proving, the CLI also checks the registry's `IMAGE_ID`, its network, and the account nonce on Testnet, so a mismatch fails in seconds instead of after ~6 minutes. `--allow-offline-check` skips the Testnet lookup only if the RPC is unreachable.
 - **Secret ML-DSA-44 key file (`--pq-key-out`):** Before STARK proving starts, `prove-recovery.mjs` writes the newly generated ML-DSA-44 key seed (`format: "dormouse-ml-dsa-44-key-v1"`) to `--pq-key-out` (default: `--out` with `.json` replaced by `.pq-key.json`) using exclusive create-new semantics (never overwrites an existing key) and Unix mode `0600`. On Windows drives mounted under `/mnt/c` in WSL2, `0600` permissions may not apply — move or store key files on an appropriately restricted filesystem. `*.pq-key.json` is listed in `.gitignore`, and the CLI warns if `--pq-key-out` uses a different suffix. Keep this file private and backed up: without it the recovered account cannot sign.
 - **Stdin vs. CLI arguments:** Passing `--seed S...` or `--mnemonic "..."` directly as arguments still works for scripting, but emits a warning because command-line arguments can be recorded in shell history; prefer `--seed -` or `--mnemonic -`.
-- **Post-recovery signing (`scripts/sign-action.mjs`):** Invokes `pq-recovery-host` in sign mode (no ZK proving), verifies `SHA-256(ml_dsa_pubkey)` against `ml_dsa_pubkey_hash_hex`, signs `--message` under `--context` (default `stellar-pq-action-v1`), self-verifies locally, and outputs public JSON only (`stellar_g_address`, `ed25519_pubkey_hex`, `message_hex`, `context_hex`, `signature_hex`).
+- **Post-recovery signing (`scripts/sign-action.mjs`):** Invokes `pq-recovery-host` in sign mode (no ZK proving), verifies `SHA-256(ml_dsa_pubkey)` against `ml_dsa_pubkey_hash_hex`, signs `--message` (text) or `--message-hex` (raw bytes) under `--context` (default `stellar-pq-action-v1`), self-verifies locally, and outputs public JSON only (`stellar_g_address`, `ed25519_pubkey_hex`, `message_hex`, `context_hex`, `signature_hex`).
 - **Prover path & Mainnet guard:** By default, `scripts/prove-recovery.mjs` looks for `<repo>/zkvm/target/release/pq-recovery-host` (converted to a WSL path automatically on Windows) and exits with build instructions if not found; pass `--prover-bin <path>` to override it. The CLI automatically refuses Mainnet passphrases and queries `https://horizon.stellar.org/accounts/<G>` (sending only the public `G...` address, never the seed/mnemonic) to block funded Mainnet accounts before invoking the prover. Pass `--allow-offline-check` only in a strictly offline environment with a known disposable Testnet seed.
 
 ---
@@ -334,12 +343,13 @@ node scripts/sign-action.mjs --key my-recovery-bundle.pq-key.json --message "aut
 - `crates/pq-recovery-core/` — `no_std` Ed25519 seed-to-G derivation, Stellar StrKey codec, canonical 196-byte journal, and `ML_DSA_44_CONTEXT` shared across guest, host, and Soroban contract.
 - `contracts/recovery-registry/` — Protocol 30 Soroban `RecoveryRegistryContract` (pre-checks `#7..#13`, CAP-87 `ml_dsa_44_verify`, Nethermind RISC Zero `v3.2.0` Groth16 verifier call, persistent binding, anti-replay nonce, `verify_bound_signature`, and 12 unit/attack tests).
 - `contracts/recovery-pin/` — Companion Protocol 30 Soroban `RecoveryPinContract` overlay closing the seed recovery path after the first (`nonce == 0`) binding (EIP-8425 rule; 10 unit tests; one Testnet instance per registry).
+- `contracts/example-vote/` — Example voting app that accepts a recovered ML-DSA-44 key, before or after its cutoff ledger, if the key was pinned by the cutoff (15 unit tests).
 - `contracts/ml-dsa-spike/` — Minimal Checkpoint 1d CAP-87 ML-DSA-44 contract (4 unit tests).
 - `zkvm/` — RISC Zero `v3.2.0` guest (`methods/guest`) and prover bundle host (`host`).
 - `stark/` — Stage 3 S-two Circle STARK prototype: Soroban `StarkVerifierContract` (`verifier/`), `StarkRecoveryContract` + 22 contract/WASM/attack/200-flip/pin tests (`recovery/`), pinned-nightly prover with B.1–B.5 seed-hiding tests (`prover/`), and vendored S-two `d5a6afa9` (`vendor/`).
 - `docs/stark-path.md` — Detailed design, parameter selection (`j96_b8_q22_p16`), Groth16 vs. STARK comparison, S-two whitepaper notes, and full Testnet transaction log for the Stage 3 STARK path.
 - `client/src/errors.ts` — TypeScript error mapper translating all Soroban contract errors (`#1..#13`), verifier errors (`#0`), and CAP-87 host crypto traps into human-readable messages (11 unit tests).
-- `scripts/` — One-command prover CLI (`prove-recovery.mjs`, supporting Groth16 and `--stark`), post-recovery signer CLI (`sign-action.mjs`), shared host/WSL runner (`host-runner.mjs`), SEP-5 derivation (`sep5.mjs`), key-less on-chain claim verifier (`verify-claims.mjs`, 51 live checks), Soroban TTL keep-alive (`extend-ttl.mjs`, 22 entries), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
+- `scripts/` — One-command prover CLI (`prove-recovery.mjs`, supporting Groth16 and `--stark`), post-recovery signer CLI (`sign-action.mjs`), shared host/WSL runner (`host-runner.mjs`), SEP-5 derivation (`sep5.mjs`), key-less on-chain claim verifier (`verify-claims.mjs`, 70 live checks), Soroban TTL keep-alive (`extend-ttl.mjs`, 31 entries), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
 - `web/` — Interactive Vite + React + TypeScript web demo (Theme B: Dark Cryptographic Vault) talking directly to live Stellar Testnet Soroban RPC, with self-hosted fonts, strict CSP headers, Judge bundles picker, JSON proof record downloads, and Section `04b` STARK simulation & 8 live attack checks.
 - `check.sh` — One-command runner for all offline verification test groups (1–5 by default, plus optional `--with-zkvm` and `--with-stark`).
 - `demo/` — Pre-generated disposable Testnet official demo bundle (`testnet-demo-bundle.json`, `nonce = 0`, simulate-only), 5 single-use Judge bundles (`judge-bundles/judge-1.json`–`judge-5.json`), unspent Stage 3 STARK demo bundle (`stark-demo-bundle.json`, `nonce = 0`, simulation), and 3 STARK spares (`stark-spares/`) used if that demo is submitted by someone. The STARK files contain a private scalar by design (see [Private Keys in This Repository](#private-keys-in-this-repository)).
@@ -365,7 +375,7 @@ Run all non-zkVM verification checks (groups 1–5 below) in one command (~54 s 
 Manual reference commands:
 
 ```bash
-# 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry + recovery-pin)
+# 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry + recovery-pin + example-vote)
 cargo test
 
 # 2. TypeScript client error mapper

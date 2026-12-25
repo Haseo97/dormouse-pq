@@ -287,7 +287,7 @@ node scripts/prove-recovery.mjs --stark --random-demo --out my-stark-bundle.json
 # 4. Run full offline suite including STARK contract & prover checks
 ./check.sh --with-stark
 
-# 5. Verify all 51 live Testnet claims (including STARK contracts, config, tx, nonces, pins, and TTLs)
+# 5. Verify all 70 live Testnet claims (including STARK contracts, config, tx, nonces, pins, and TTLs)
 cd scripts && npm ci && npm run verify
 ```
 

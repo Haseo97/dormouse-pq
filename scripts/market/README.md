@@ -51,6 +51,14 @@ In the archived raw snapshot [`docs/market/dormant-snapshot-2026-12-17.csv`](../
 
 ---
 
+## Live Address Checker Rules (Web Demo)
+
+The web demo's read-only **Dormancy & Recovery Checker** (the `ⓘ` button) applies the cohorts above to one public Mainnet `G...` address through public Horizon (`GET https://horizon.stellar.org/accounts/{G}`). A separate Testnet tab reads `get_binding_by_g` and `get_nonce` from Registry v2.
+
+- **Inactivity uses `sequence_time`**, never `last_modified_time`, which also changes on incoming payments.
+- **When `sequence_time` is missing or `"0"`:** the approximate creation ledger is `BigInt(sequence) >> 32n`, compared with the first Protocol 19 Mainnet ledger [`41232715`](https://stellar.expert/explorer/public/ledger/41232715) (closed `2022-06-08 15:00:07 UTC`; the ledger before it, [`41232714`](https://stellar.expert/explorer/public/ledger/41232714), still ran Protocol 18). `bump_sequence` can shift this value. `/operations?order=asc` is not used, because public Horizon does not keep full operation history.
+- **Privacy:** the web CSP `connect-src` includes `https://horizon.stellar.org` only for this lookup. Secret keys (`S...`) and recovery phrases are blocked locally before any request is sent.
+
 ## Honest Limitations & Caveats
 
 1. **Upper bound — `sequence_time` only tracks transaction source activity:**
