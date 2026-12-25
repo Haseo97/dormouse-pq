@@ -11,6 +11,8 @@
 
 **Demo video (2:44):** https://x.com/alberngdri/status/2133493208009392283 (recorded Dec 17, before Recovery Pin, ML-DSA key saving, and the Stage 3 STARK path were added; the 7 attack checks are live Testnet simulations)
 
+**Run it locally:** see [How to Run](#how-to-run).
+
 ## For Judges: Verify in 60 Seconds
 
 - **Try it live in 3 steps** *(verified on Testnet 2026-12-20; the official demo is simulate-only)*:
@@ -129,6 +131,15 @@ These are adoption paths for a future audited, production version; the current p
    - Registry v2 accepts one `IMAGE_ID`, and a fresh build of `zkvm/methods/guest` in another folder gives a different one. The prover therefore uses the committed `zkvm/artifacts/pq-recovery-guest.bin`.
    - The zkVM tests run that binary and a freshly compiled guest, and check that both journals match `pq_recovery_core`. This tests behavior; it does not prove that the binary matches the source. A production version needs a deterministic Docker build.
 
+### Private Keys in This Repository
+
+Some files contain private key data on purpose. Never reuse any of it.
+
+- **STARK bundles:** `demo/stark-demo-bundle.json` and the three files in `demo/stark-spares/` each contain `scalar_hex`, the Ed25519 private scalar of a disposable Testnet account that was generated at random for this demo. The STARK path publishes this value on-chain, so a bundle cannot work without it. The 32-byte seed is not in the file.
+- **Groth16 bundles:** `demo/testnet-demo-bundle.json` and `demo/judge-bundles/` contain no private key.
+- **Tests:** seeds, scalars, and recovery phrases in tests and fixtures are public examples or made-up test values (see [Running Tests](#running-tests)).
+- **Your own keys:** the CLI saves your new ML-DSA-44 key in `*.pq-key.json`. That file is secret, and `.gitignore` keeps it out of Git.
+
 ### Recovery Pin Overlay (EIP-8425 Seed-Path Closure)
 
 - **What it is:** Recovery Pin (`contracts/recovery-pin/`, `RecoveryPinContract`) is a companion overlay that closes the seed path after the first recovery, ported from EIP-8425's rule that a recovered account can no longer use seed recovery. It has two Testnet instances of the same WASM, one per registry: Registry v2 and the STARK registry.
@@ -245,17 +256,21 @@ Stellar Testnet is reset periodically. If a reset happens during judging, explor
 
 ---
 
-## Two Ways to Run: Pre-Generated Demo Bundle vs. Self-Proving CLI
+## How to Run
+
+Path 1 runs the web demo with ready-made bundles. Path 2 makes your own proof.
 
 ### Path 1 — Instant Web Demo (No Docker / No 7-Minute Proving Needed)
 
-Open the hosted demo directly at **https://dormouse-pq.vercel.app**, or run the interactive **Dormouse** web demo locally (Theme B: Dark Cryptographic Vault), pre-loaded with the disposable Testnet demo bundle (`demo/testnet-demo-bundle.json`, `G = GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`, `nonce = 0` unspent on `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`):
+Open the hosted demo directly at **https://dormouse-pq.vercel.app**, or run the interactive **Dormouse** web demo locally (Theme B: Dark Cryptographic Vault), pre-loaded with the disposable Testnet demo bundle (`demo/testnet-demo-bundle.json`, `G = GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`, `nonce = 0` unspent on `CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V`). It needs Node.js `>= 22.18.0`. From the repository root:
 
 ```bash
 cd web
 npm install
 npm run dev
 ```
+
+Then open the address it prints (`http://localhost:5173` by default).
 
 In the web demo you can:
 - Click **Simulate on Testnet** (read-only `simulateTransaction` showing live CPU instructions & fee estimate; nonce stays `0` so it can be repeated). The official demo bundle (`GD5BDZ...`) stays **simulate-only** so `nonce = 0` stays unspent.
@@ -327,7 +342,7 @@ node scripts/sign-action.mjs --key my-recovery-bundle.pq-key.json --message "aut
 - `scripts/` — One-command prover CLI (`prove-recovery.mjs`, supporting Groth16 and `--stark`), post-recovery signer CLI (`sign-action.mjs`), shared host/WSL runner (`host-runner.mjs`), SEP-5 derivation (`sep5.mjs`), key-less on-chain claim verifier (`verify-claims.mjs`, 51 live checks), Soroban TTL keep-alive (`extend-ttl.mjs`, 22 entries), live Testnet E2E & attack verifier (`testnet-e2e-verify.mjs`), and `@stellar/stellar-sdk` parity verifier (`verify-stellar-sdk-parity.mjs`).
 - `web/` — Interactive Vite + React + TypeScript web demo (Theme B: Dark Cryptographic Vault) talking directly to live Stellar Testnet Soroban RPC, with self-hosted fonts, strict CSP headers, Judge bundles picker, JSON proof record downloads, and Section `04b` STARK simulation & 8 live attack checks.
 - `check.sh` — One-command runner for all offline verification test groups (1–5 by default, plus optional `--with-zkvm` and `--with-stark`).
-- `demo/` — Pre-generated disposable Testnet official demo bundle (`testnet-demo-bundle.json`, `nonce = 0`, simulate-only), 5 single-use Judge bundles (`judge-bundles/judge-1.json`–`judge-5.json`), unspent Stage 3 STARK demo bundle (`stark-demo-bundle.json`, `nonce = 0`, simulation), and 3 STARK spares (`stark-spares/`) used if that demo is submitted by someone.
+- `demo/` — Pre-generated disposable Testnet official demo bundle (`testnet-demo-bundle.json`, `nonce = 0`, simulate-only), 5 single-use Judge bundles (`judge-bundles/judge-1.json`–`judge-5.json`), unspent Stage 3 STARK demo bundle (`stark-demo-bundle.json`, `nonce = 0`, simulation), and 3 STARK spares (`stark-spares/`) used if that demo is submitted by someone. The STARK files contain a private scalar by design (see [Private Keys in This Repository](#private-keys-in-this-repository)).
 
 ---
 
@@ -345,7 +360,7 @@ Run all non-zkVM verification checks (groups 1–5 below) in one command (~54 s 
 >
 > *Prerequisites:* **Node.js `>= 22.18.0`** (LTS) or **`>= 23.6.0`**, where native [TypeScript type stripping](https://nodejs.org/api/typescript.html) is enabled by default for running `client/src/errors.test.ts` and `scripts/testnet-e2e-verify.mjs` directly (on Node.js `22.6.0–22.17.x`, pass `--experimental-strip-types`).
 >
-> *Note on test keys:* Every Stellar `S...` seed and mnemonic appearing in unit tests (`crates/pq-recovery-core`, `contracts/recovery-registry`, `scripts/prove-recovery.test.mjs`) is an official public **SEP-0005 / SEP-0023 test vector** (not a real key).
+> *Note on test keys:* No real key is used in tests. Every Stellar `S...` seed there is public: **SEP-0005 test vector 1**, or the example key from the [Stellar docs](https://developers.stellar.org/docs/tokens/how-to-issue-an-asset) in `web/tests/dormancyChecker.test.mjs`. Recovery phrases are the SEP-0005 test phrase or a made-up variant of it.
 
 Manual reference commands:
 

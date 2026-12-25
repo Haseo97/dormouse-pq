@@ -167,7 +167,8 @@ test("secret key (S...) and recovery phrase inputs are blocked locally without c
     throw new Error("fetch must not be called for secret inputs");
   };
 
-  // Official SEP-0023 public test vector secret key (NOT a real key)
+  // Public example secret key from the Stellar docs (NOT a real key):
+  // https://developers.stellar.org/docs/tokens/how-to-issue-an-asset
   const testSecret = "SCZANGBA5YHTNYVVV4C3U252E2B6P6F5T3U6MM63WBSBZATAQI3EBTQ4";
   const vSecret = validateGAddressInput(testSecret);
   assert.equal(vSecret.ok, false);
@@ -178,7 +179,7 @@ test("secret key (S...) and recovery phrase inputs are blocked locally without c
     /Never paste a secret key or recovery phrase anywhere/
   );
 
-  // SEP-0005 public test mnemonic phrase
+  // Made-up variant of the SEP-0005 test phrase
   const testMnemonic = "illness spike retreat truth genius clock brain pass fit rack crowd wreck";
   await assert.rejects(
     () => lookupMainnetDormancy(testMnemonic, { fetchImpl: spyFetch }),
