@@ -35,6 +35,7 @@ import {
   TESTNET_PASSPHRASE,
   warnIfPqKeyNotGitignored,
 } from "./prove-recovery.mjs";
+import { DEFAULT_ACTION_CONTEXT, parseSignArgs, resolveMessageHex } from "./sign-action.mjs";
 
 test("SEP-0005 official Test Vector 1 (m/44'/148'/0') matches byte-for-byte", () => {
   // Public SEP-0005 Test Vector 1 (m/44'/148'/0'), not a real key.
@@ -513,4 +514,36 @@ test("judgeDemoNonce passes an unspent demo, warns with a spare left, and fails 
   assert.equal(warned.status, "WARN");
   assert.match(warned.detail, /spare-2 is unspent/);
   assert.equal((await judge(entry("demo", 1), entry("spare-1", 1))).status, "FAIL");
+});
+
+test("sign-action takes exactly one of --message and --message-hex", () => {
+  const messageHex = (...argv) => resolveMessageHex(parseSignArgs(["--key", "k.pq-key.json", ...argv]));
+
+  // --message still signs the UTF-8 bytes of the text, including text that looks like hex.
+  assert.equal(messageHex("--message", "hello \u00e9"), "68656c6c6f20c3a9");
+  assert.equal(messageHex("--message", "00ff"), "30306666");
+  assert.equal(messageHex("--message", ""), "");
+
+  // --message-hex passes raw bytes through unchanged, for example the 133-byte vote message.
+  const voteMessage = "00ff".repeat(66) + "0A";
+  assert.equal(voteMessage.length, 133 * 2);
+  assert.equal(messageHex("--message-hex", voteMessage), voteMessage);
+
+  const exactlyOne = /Exactly one of --message <text> and --message-hex <hex> is required/;
+  assert.throws(() => messageHex(), exactlyOne);
+  assert.throws(() => messageHex("--message", "hello", "--message-hex", "00ff"), exactlyOne);
+  assert.throws(() => messageHex("--message"), exactlyOne);
+  assert.throws(() => messageHex("--message-hex"), exactlyOne);
+  assert.throws(() => messageHex("--message-hex", "00ff", "--message"), exactlyOne);
+});
+
+test("sign-action --message-hex rejects empty, odd-length, and non-hex input", () => {
+  for (const bad of ["", "0", "00f", "0x00ff", "zz", "00 ff", "00ff\n", " 00ff"]) {
+    const opts = parseSignArgs(["--key", "k.pq-key.json", "--message-hex", bad]);
+    assert.throws(() => resolveMessageHex(opts), /--message-hex must be a non-empty/, JSON.stringify(bad));
+  }
+
+  const opts = parseSignArgs(["--key", "k.pq-key.json", "--message-hex", "00ff"]);
+  assert.equal(opts.context, DEFAULT_ACTION_CONTEXT);
+  assert.equal(opts.message, null);
 });
