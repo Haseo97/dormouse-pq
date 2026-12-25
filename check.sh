@@ -124,7 +124,7 @@ run_group() {
 
 TOTAL_START="$(now_ms)"
 
-# 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry)
+# 1. Rust workspace (pq-recovery-core + ml-dsa-spike + recovery-registry + recovery-pin + example-vote)
 run_group "1. Rust workspace (cargo test)" cargo test
 
 # 2. TypeScript client error mapper

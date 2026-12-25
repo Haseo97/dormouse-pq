@@ -5,6 +5,7 @@ members = [
     "contracts/ml-dsa-spike",
     "contracts/recovery-registry",
     "contracts/recovery-pin",
+    "contracts/example-vote",
 ]
 exclude = [
     "zkvm",
