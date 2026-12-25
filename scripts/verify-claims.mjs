@@ -479,7 +479,7 @@ async function main() {
     }
   }
 
-  // 9. TTL remaining for all 30 entries (11 original + 11 STARK and 8 example app >= 7,083,268)
+  // 9. TTL remaining for all 31 entries (11 original + 11 STARK and 9 example app >= 7,083,268)
   try {
     const ttl = await inspectTtlEntries(server);
     for (const row of ttl.rows) {

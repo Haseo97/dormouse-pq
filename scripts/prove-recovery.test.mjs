@@ -299,7 +299,7 @@ test("pinned zkvm/artifacts/pq-recovery-guest.bin has expected size and SHA-256"
   );
 });
 
-test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 11 STARK and 8 example app entries (30 total)", () => {
+test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 11 STARK and 9 example app entries (31 total)", () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const fixturePath = path.resolve(__dirname, "./fixtures/ttl-ledger-keys-sdk14.json");
   const expectedKeys = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
@@ -308,7 +308,7 @@ test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 11 STARK 
     xdr_base64: entry.key.toXdr("base64"),
   }));
 
-  assert.equal(actualKeys.length, 30);
+  assert.equal(actualKeys.length, 31);
   assert.deepEqual(actualKeys.slice(0, 11), expectedKeys);
   assert.deepEqual(
     actualKeys.slice(11).map((e) => e.name),
@@ -332,9 +332,10 @@ test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 11 STARK 
       "Example Binding (GDLU4NKN...)",
       "Example Nonce (GDLU4NKN...)",
       "Example Pin record (GDLU4NKN...)",
+      "Example Late pin record (GAG3C6CD...)",
     ]
   );
-  assert.equal(new Set(actualKeys.map((e) => e.xdr_base64)).size, 30);
+  assert.equal(new Set(actualKeys.map((e) => e.xdr_base64)).size, 31);
 });
 
 test("extend-ttl plans STARK and example app entries separately with default target 7083268 and --stark-extend-to override", () => {
@@ -360,7 +361,7 @@ test("extend-ttl plans STARK and example app entries separately with default tar
   assert.equal(computeStarkExtendTo(7_083_268, DEFAULT_STARK_TARGET_LEDGER), 0);
   assert.equal(computeStarkExtendTo(7_100_000, DEFAULT_STARK_TARGET_LEDGER), 0);
 
-  // When the 11 STARK and 8 example entries are already >= 7,083,268, they are skipped while core 11 keep defaultExtendTo
+  // When the 11 STARK and 9 example entries are already >= 7,083,268, they are skipped while core 11 keep defaultExtendTo
   const rowsFunded = specs.map((s) => ({
     name: s.name,
     stark: Boolean(s.stark),
@@ -376,7 +377,7 @@ test("extend-ttl plans STARK and example app entries separately with default tar
   assert.equal(fundedPlan.coreSpecs.length, 11);
   assert.equal(fundedPlan.coreExtendTo, 3_110_300);
   assert.equal(fundedPlan.starkToExtend.length, 0);
-  assert.equal(fundedPlan.starkSkipped.length, 19);
+  assert.equal(fundedPlan.starkSkipped.length, 20);
   assert.equal(fundedPlan.starkExtendTo, 692_539);
 
   // When some of these entries fall below the target, only those are scheduled in the separate group
@@ -397,17 +398,17 @@ test("extend-ttl plans STARK and example app entries separately with default tar
     partialPlan.starkToExtend.map((s) => s.name),
     ["STARK Verifier instance", "STARK Verifier WASM code", "Example Vote 1 (GDLU4NKN...)"]
   );
-  assert.equal(partialPlan.starkSkipped.length, 16);
+  assert.equal(partialPlan.starkSkipped.length, 17);
   assert.equal(partialPlan.starkExtendTo, 692_539);
 
-  // Higher --stark-extend-to schedules all 19 of these entries with relative extendTo = target - latestLedger
+  // Higher --stark-extend-to schedules all 20 of these entries with relative extendTo = target - latestLedger
   const overridePlan = planTtlGroups(specs, rowsFunded, {
     latestLedger: 6_390_729,
     defaultExtendTo: 3_110_300,
     starkTargetLedger: 7_500_000,
   });
   assert.equal(overridePlan.coreSpecs.length, 11);
-  assert.equal(overridePlan.starkToExtend.length, 19);
+  assert.equal(overridePlan.starkToExtend.length, 20);
   assert.equal(overridePlan.starkSkipped.length, 0);
   assert.equal(overridePlan.starkExtendTo, 7_500_000 - 6_390_729);
 });
