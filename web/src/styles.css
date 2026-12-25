@@ -664,11 +664,22 @@ a:hover {
   line-height: 1;
 }
 
+/* Second floating button, stacked above "Check address" */
+.example-fab {
+  bottom: 72px;
+}
+
+.example-fab svg {
+  display: block;
+}
+
 .checker-dialog {
   margin: auto;
   width: min(640px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
+  /* Percent, not vh: on iOS, 100vh also counts the area behind the browser bars. */
+  max-height: calc(100% - 32px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface);
@@ -1016,12 +1027,39 @@ a:hover {
     justify-content: center;
   }
 
+  .example-fab {
+    bottom: 68px;
+  }
+
   .checker-fab-label {
     display: none;
   }
 
+  .checker-dialog {
+    max-height: 86%;
+    /* Taller than the sticky title bar, so it never covers a focused control */
+    scroll-padding-top: 160px;
+  }
+
   .checker-panel {
-    padding: 16px;
+    padding: 0 14px 14px;
+  }
+
+  /* Keeps the title and Close visible while the dialog scrolls */
+  .checker-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    align-items: center;
+    margin: 0 -14px 10px;
+    padding: 10px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .checker-head .btn {
+    flex: none;
+    white-space: nowrap;
   }
 
   .site-footer {
@@ -1212,6 +1250,54 @@ a:hover {
     width: 100%;
   }
 
+  /* Example voting app: compact rows and cards, so it does not fill the screen */
+  .example-dialog .checker-result {
+    padding: 10px 12px;
+  }
+
+  .example-dialog .kv-list {
+    gap: 6px;
+  }
+
+  .example-dialog .kv-row {
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    padding-bottom: 6px;
+  }
+
+  .example-dialog .kv-row:last-child {
+    padding-bottom: 0;
+  }
+
+  .example-dialog .kv-val {
+    width: auto;
+    font-size: 11px;
+  }
+
+  .example-dialog .checker-panel > .mb-14 {
+    margin-bottom: 10px;
+  }
+
+  .example-dialog .attack-card {
+    margin-bottom: 7px;
+    padding: 6px 6px 6px 10px;
+  }
+
+  .example-dialog .attack-head {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .example-dialog .attack-head .btn {
+    flex: none;
+    width: auto;
+  }
+
+  .example-dialog .callout {
+    padding: 8px 10px;
+  }
+
   .term-bar {
     padding: 9px 14px;
     font-size: 11px;
@@ -1242,7 +1328,8 @@ a:hover {
   }
 
   .site-footer {
-    padding: 18px 14px 28px;
+    /* Room for the two floating buttons */
+    padding: 18px 14px 128px;
     font-size: 11.5px;
   }
 

@@ -160,6 +160,8 @@ Some files contain private key data on purpose. Never reuse any of it.
 
 **How it works:** The app stores a list of members and a cutoff ledger. Up to the cutoff, a member can vote with the old `G...` key. After it, the app refuses that key. An ML-DSA-44 key from a recovery works if Recovery Pin recorded it at or before the cutoff. Each vote signed with the new key is tied to one network, contract, member, proposal, choice, and nonce, so it cannot be changed, reused elsewhere, or sent twice.
 
+**Try it:** open the [live demo](https://dormouse-pq.vercel.app) and choose **Try the example app**. It reads the contract and simulates three refused votes.
+
 | When | Action | Result | Evidence |
 |---|---|---|---|
 | Before the cutoff | Member A votes with the old key | Accepted, `789,665` CPU insns | [TX](https://stellar.expert/explorer/testnet/tx/3b730b472e3bc75a4ce5befe0eac774180b122079ce1e162da95d7de4520f91e) |

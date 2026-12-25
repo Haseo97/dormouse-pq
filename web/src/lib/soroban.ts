@@ -6,6 +6,7 @@ import {
   Networks,
   StrKey,
   TransactionBuilder,
+  nativeToScVal,
   rpc,
   scValToNative,
   xdr,
@@ -23,6 +24,20 @@ import {
   TESTNET_FRIENDBOT_URL,
   TESTNET_RPC_URL,
 } from "../data/recordedEvidence";
+import {
+  EXAMPLE_MEMBER_A_HEX,
+  EXAMPLE_MEMBER_B_HEX,
+  EXAMPLE_NEW_KEY_VOTE_PROPOSAL,
+  EXAMPLE_VOTE_CHECKS,
+  EXAMPLE_VOTE_CONTRACT,
+  type ExampleVoteCheckId,
+} from "../data/exampleVote.ts";
+import {
+  judgeExampleVote,
+  withTimeout,
+  type ExampleVoteResult,
+  type ExampleVoteStatus,
+} from "./exampleVote.ts";
 import {
   TESTNET_TX_CPU_LIMIT,
   formatStroopsToXlm,
@@ -743,5 +758,80 @@ export async function simulateStarkAttackScenario(
       ok: false,
       error: mapStarkSimulationError(err),
     };
+  }
+}
+
+const EXAMPLE_VOTE_TIMEOUT_MS = 20_000;
+
+/** Reads the example voting app and both pins. Throws if any read fails. */
+export async function fetchExampleVoteStatus(): Promise<ExampleVoteStatus> {
+  const read = async (contractId: string, method: string, ...args: xdr.ScVal[]) => {
+    const sim = await server.simulateTransaction(
+      buildContractTx(SIM_SOURCE_KEY, "0", contractId, method, args)
+    );
+    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) {
+      throw new Error(`Could not read ${method} from ${contractId}`);
+    }
+    return { value: scValToNative(sim.result.retval), latestLedger: sim.latestLedger };
+  };
+  const memberA = toScBytes(EXAMPLE_MEMBER_A_HEX);
+  const memberB = toScBytes(EXAMPLE_MEMBER_B_HEX);
+  const proposal = nativeToScVal(EXAMPLE_NEW_KEY_VOTE_PROPOSAL, { type: "u32" });
+
+  const [cutoff, pinA, pinB, vote, nonce] = await withTimeout(
+    Promise.all([
+      read(EXAMPLE_VOTE_CONTRACT, "get_cutoff_ledger"),
+      read(RECOVERY_PIN_CONTRACT, "get_pin", memberA),
+      read(RECOVERY_PIN_CONTRACT, "get_pin", memberB),
+      read(EXAMPLE_VOTE_CONTRACT, "get_vote", memberA, proposal),
+      read(EXAMPLE_VOTE_CONTRACT, "get_nonce", memberA),
+    ]),
+    EXAMPLE_VOTE_TIMEOUT_MS
+  );
+
+  return {
+    cutoffLedger: Number(cutoff.value),
+    latestLedger: Math.max(...[cutoff, pinA, pinB, vote, nonce].map((r) => r.latestLedger)),
+    memberAPinnedAt: pinA.value ? Number(pinA.value.pinned_at_ledger) : null,
+    memberBPinnedAt: pinB.value ? Number(pinB.value.pinned_at_ledger) : null,
+    memberAVote: vote.value ?? null,
+    memberANonce: Number(nonce.value),
+  };
+}
+
+/** Simulates one call to the example voting app that the contract must refuse. */
+export async function simulateExampleVoteCheck(
+  id: ExampleVoteCheckId
+): Promise<ExampleVoteResult> {
+  const { call, expectedError } = EXAMPLE_VOTE_CHECKS.find((c) => c.id === id)!;
+  const args = [
+    toScBytes(call.memberHex),
+    nativeToScVal(call.proposal, { type: "u32" }),
+    xdr.ScVal.scvBool(call.approve),
+  ];
+  if (call.method === "vote_with_new_key") {
+    args.push(
+      nativeToScVal(call.nonce, { type: "u64" }),
+      toScBytes(call.mlDsaPubkeyHex),
+      toScBytes(call.signatureHex)
+    );
+  }
+
+  try {
+    const sim = await withTimeout(
+      server.simulateTransaction(
+        buildContractTx(SIM_SOURCE_KEY, "0", EXAMPLE_VOTE_CONTRACT, call.method, args)
+      ),
+      EXAMPLE_VOTE_TIMEOUT_MS
+    );
+    if (rpc.Api.isSimulationError(sim)) {
+      return judgeExampleVote({ kind: "simulation_error", error: sim.error }, expectedError);
+    }
+    return judgeExampleVote(
+      { kind: rpc.Api.isSimulationSuccess(sim) ? "success" : "no_answer" },
+      expectedError
+    );
+  } catch {
+    return judgeExampleVote({ kind: "no_answer" }, expectedError);
   }
 }

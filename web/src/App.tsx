@@ -56,6 +56,7 @@ import { formatErrorCode, judgeAttackOutcome } from "./lib/attackVerdict";
 import { type PresetState, isSpent, isUnspent, pickAttackBase } from "./lib/presetFallback";
 import type { MappedRecoveryError, RecoveryErrorCode } from "@client/errors.ts";
 import AddressCheckerDialog from "./components/AddressCheckerDialog";
+import ExampleVoteDialog from "./components/ExampleVoteDialog";
 
 const DEMO_BUNDLE = demoBundleJson as RecoveryBundle;
 const STARK_DEMO_BUNDLE = starkDemoBundleJson as StarkRecoveryBundle;
@@ -341,8 +342,10 @@ export default function App() {
 
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [checkerOpen, setCheckerOpen] = useState<boolean>(false);
+  const [exampleOpen, setExampleOpen] = useState<boolean>(false);
   const executionOutputRef = useRef<HTMLDivElement | null>(null);
   const checkerFabRef = useRef<HTMLButtonElement | null>(null);
+  const exampleFabRef = useRef<HTMLButtonElement | null>(null);
   // Bumped whenever the loaded bundle changes; async work started for an older bundle is dropped.
   const bundleEpoch = useRef(0);
   const starkEpoch = useRef(0);
@@ -899,6 +902,13 @@ export default function App() {
                 onClick={() => setCheckerOpen(true)}
               >
                 Check any G-address →
+              </button>
+              <button
+                type="button"
+                className="btn-link mono"
+                onClick={() => setExampleOpen(true)}
+              >
+                Try the example app →
               </button>
             </div>
             {submitBlockedForOfficialDemo && (
@@ -2128,6 +2138,31 @@ export default function App() {
       </footer>
 
       <button
+        ref={exampleFabRef}
+        type="button"
+        className="checker-fab example-fab mono"
+        aria-label="Open the example voting app"
+        onClick={() => setExampleOpen(true)}
+      >
+        <span className="checker-fab-icon" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          >
+            <path d="M5 8V1.7h6V8" />
+            <path d="M3.4 8h9.2l1.7 3v3.3H1.7V11z" />
+            <path d="M1.7 11h12.6M6.6 4.6l1 1 1.8-2" strokeLinecap="round" />
+          </svg>
+        </span>
+        <span className="checker-fab-label">Example app</span>
+      </button>
+
+      <button
         ref={checkerFabRef}
         type="button"
         className="checker-fab mono"
@@ -2144,6 +2179,12 @@ export default function App() {
         open={checkerOpen}
         onClose={() => setCheckerOpen(false)}
         returnFocusRef={checkerFabRef}
+      />
+
+      <ExampleVoteDialog
+        open={exampleOpen}
+        onClose={() => setExampleOpen(false)}
+        returnFocusRef={exampleFabRef}
       />
     </div>
   );
