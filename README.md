@@ -424,4 +424,6 @@ cargo test --manifest-path stark/Cargo.toml
 
 ## License
 
-Released under the [MIT License](./LICENSE). Copyright (c) 2026 Haseo (`Haseo97`).
+Dormouse's own code is released under the [MIT License](./LICENSE). Copyright (c) 2026 Haseo (`Haseo97`).
+
+The vendored S-two code in `stark/vendor/` comes from [StarkWare](https://github.com/starkware-libs/stwo) and stays under the [Apache License 2.0](./stark/vendor/LICENSE). The same license covers `stark/verifier/src/soroban_keccak.rs`, which is adapted from S-two. The files changed, added, or adapted for this project are marked and listed in [docs/stark-path.md](./docs/stark-path.md#34-vendored-s-two-pin--modified-files).

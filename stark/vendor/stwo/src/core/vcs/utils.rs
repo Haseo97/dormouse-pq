@@ -1,3 +1,5 @@
+// This file was changed for Dormouse (upstream: S-two commit d5a6afa9). See docs/stark-path.md, section 3.4.
+
 use core::iter::Peekable;
 
 /// Fetches the next node that needs to be decommited in the current Merkle layer.

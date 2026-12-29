@@ -1,3 +1,5 @@
+// This file was changed for Dormouse (upstream: S-two commit d5a6afa9). See docs/stark-path.md, section 3.4.
+
 //! Accumulators for a random linear combination of circle polynomial evaluations.
 //!
 //! Given N evaluations, u_0(P0), ... u_{N-1}(P0), and a random alpha, the combined evaluation is

@@ -1,3 +1,6 @@
+// Adapted from StarkWare's S-two (commit d5a6afa9, Apache License 2.0, see stark/vendor/LICENSE):
+// core/channel/keccak256.rs and core/vcs_lifted/keccak256_merkle.rs. Changed to hash with the Soroban host.
+
 use alloc::vec::Vec;
 use core::{array, iter};
 

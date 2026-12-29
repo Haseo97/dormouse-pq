@@ -96,6 +96,8 @@ In the pinned upstream S-two repository (`starkware-libs/stwo`, commit `d5a6afa9
 ### 3.4 Vendored S-two Pin & Modified Files
 `stark/vendor/` vendors `stwo` and `constraint-framework` at commit `d5a6afa9be3bea86032156401d37c079ddd3204d` with `15` modified files and `1` added file.
 
+S-two is licensed under the [Apache License 2.0](../stark/vendor/LICENSE). Each modified file carries a notice that it was changed.
+
 Modified for `no_std` Soroban WASM builds (removing prover/std-only gates and adapting imports):
 1. `stark/vendor/constraint-framework/Cargo.toml`
 2. `stark/vendor/stwo/Cargo.toml`
@@ -117,6 +119,8 @@ Modified for speed (section 3.5):
 15. `stark/vendor/stwo/src/core/mod.rs` (registers the test module below)
 
 Added for speed: `stark/vendor/stwo/src/core/fast_path_tests.rs` (tests that compare the faster code with reference formulas).
+
+Outside `stark/vendor/`, `stark/verifier/src/soroban_keccak.rs` is adapted from `core/channel/keccak256.rs` and `core/vcs_lifted/keccak256_merkle.rs` of the same commit. It uses the Soroban host function for Keccak-256 and stays under the Apache License 2.0.
 
 ### 3.5 Verifier CPU Optimization
 The verifier was rewritten to do the same checks with less arithmetic.
