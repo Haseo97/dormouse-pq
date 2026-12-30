@@ -9,8 +9,6 @@
 
 **In plain words:** if you still have the secret key or recovery phrase of an old Stellar account, Dormouse lets you prove it without revealing it, and records a new quantum-resistant key for that account (Testnet prototype).
 
-**Demo video (2:44):** https://x.com/alberngdri/status/2133493208009392283 (recorded Dec 17, before Recovery Pin, ML-DSA key saving, the STARK path, and the example app were added; the 7 attack checks are live Testnet simulations)
-
 **Run it locally:** see [How to Run](#how-to-run).
 
 ## What Works Today
