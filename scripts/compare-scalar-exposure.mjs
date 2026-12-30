@@ -3,7 +3,7 @@
  * Dormouse before/after scalar-exposure comparison tool (Stellar Testnet only).
  *
  * Compares two Testnet `register_recovery` transactions for the same disposable account:
- *   - OLD: current Stage 3 STARK contract (`CCVH7R24…XPUI`), which takes `scalar` on-chain
+ *   - OLD: earlier STARK contract (`CCVH7R24…XPUI`), which takes `scalar` on-chain
  *   - NEW: scalar-hiding STARK contract (`CDXCOYVI…PNFP`), which takes no `scalar` argument
  *
  * Verifies transaction hashes against the Testnet network passphrase, proves that argument 2
@@ -354,7 +354,7 @@ export function compareScalarExposure({
     networkPassphrase
   );
 
-  // Old contract: register_recovery(ed25519_pubkey, scalar, ml_dsa_pubkey, ml_dsa_signature, journal, proof)
+  // Earlier contract: register_recovery(ed25519_pubkey, scalar, ml_dsa_pubkey, ml_dsa_signature, journal, proof)
   if (oldParsed.args.length !== 6) {
     throw new Error(`Old transaction expected 6 arguments (including scalar), got ${oldParsed.args.length}`);
   }
@@ -440,7 +440,7 @@ export function formatComparisonReport(res) {
       ? `     metadata      searched ${res.metadataBytesLen} bytes: not found`
       : `     metadata      FOUND in ${res.metadataMatches.join(", ")}`;
   const resultLine = res.passed
-    ? "the old transaction publishes the private scalar, the new one does not"
+    ? "the earlier transaction publishes the private scalar, the new one does not"
     : "FAILED: scalar bytes were detected in the new transaction or its metadata";
 
   return [

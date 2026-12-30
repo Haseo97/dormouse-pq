@@ -11,6 +11,7 @@ jobs:
   stark:
     name: STARK path (contracts stable + prover nightly)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,17 +26,24 @@ jobs:
         with:
           workspaces: |
             stark -> stark/target
+            stark/hidden -> stark/hidden/target
 
-      - name: Run STARK contract, verifier, and vendored stwo tests (stable Rust)
+      - name: Run earlier STARK contract, verifier, and vendored stwo tests (stable Rust)
         run: cargo test --manifest-path stark/Cargo.toml
 
-      - name: Install pinned nightly toolchain for STARK prover
+      - name: Run scalar-hiding STARK contract, table, verifier, and recovery tests (stable Rust)
+        run: cargo test --manifest-path stark/hidden/Cargo.toml
+
+      - name: Install pinned nightly toolchain for STARK provers
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-01-15
 
-      - name: Run STARK prover & seed-hiding tests (B.1-B.5, pinned nightly)
+      - name: Run earlier STARK prover & seed-hiding tests (B.1-B.5, pinned nightly)
         run: cargo test --release --manifest-path stark/prover/Cargo.toml
+
+      - name: Run scalar-hiding STARK circuit, prover & blinding tests (B.1-B.5, pinned nightly)
+        run: cargo test --release --manifest-path stark/hidden/prover/Cargo.toml
 
       - name: Report-only Linux WASM build & SHA-256 comparison vs deployed Testnet hashes
         continue-on-error: true
@@ -46,6 +54,17 @@ jobs:
           export STELLAR_CLI_VERSION=30.1.0
           cargo rustc --manifest-path stark/verifier/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
           cargo rustc --manifest-path stark/recovery/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
-          sha256sum stark/target/wasm32v1-none/release/stark_verifier.wasm stark/target/wasm32v1-none/release/stark_recovery.wasm
-          echo "Deployed Testnet verifier (stellar contract build optimized): 215c7ba0fb4b10d4d4da358888b8b4b665102efe81e872dbc68d07777835c473"
-          echo "Deployed Testnet recovery (stellar contract build optimized): 0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60"
+          cargo rustc --manifest-path stark/hidden/table/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+          cargo rustc --manifest-path stark/hidden/verifier/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+          cargo rustc --manifest-path stark/hidden/recovery/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+          sha256sum \
+            stark/target/wasm32v1-none/release/stark_verifier.wasm \
+            stark/target/wasm32v1-none/release/stark_recovery.wasm \
+            stark/hidden/target/wasm32v1-none/release/stark_hidden_table.wasm \
+            stark/hidden/target/wasm32v1-none/release/stark_hidden_verifier.wasm \
+            stark/hidden/target/wasm32v1-none/release/stark_hidden_recovery.wasm
+          echo "Deployed Testnet earlier verifier (optimized):        215c7ba0fb4b10d4d4da358888b8b4b665102efe81e872dbc68d07777835c473"
+          echo "Deployed Testnet earlier recovery (optimized):        0fb1db7631f36ee3c7e3d9c93aff7c2ee8b0f9e413cdd6a4a9251e3fd3b04f60"
+          echo "Deployed Testnet scalar-hiding table (optimized):     e0c45dbf803d7651a929578bc3d2875ef92cfbd13bc007b4042b6ebe9abb1bec"
+          echo "Deployed Testnet scalar-hiding verifier (optimized):  415ecb8d58eb35a4066ef7fdf78ab245c0d8f3fe1ebae40d5f6820b515d3f1f9"
+          echo "Deployed Testnet scalar-hiding recovery (optimized):  abaaa985f915c480dc7e1f5e13609c04f55f022371f74f988c9c28d6646bf2b9"

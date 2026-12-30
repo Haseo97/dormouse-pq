@@ -29,7 +29,15 @@ export function getDefaultProverHostPath() {
 
 export function getDefaultStarkProverPath() {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  return path.join(repoRoot, "stark", "prover", "target", "release", "dormouse-stark-prover");
+  return path.join(
+    repoRoot,
+    "stark",
+    "hidden",
+    "prover",
+    "target",
+    "release",
+    "dormouse-stark-hidden-prover"
+  );
 }
 
 export function runHostBinary({
@@ -130,7 +138,7 @@ export function runStarkProverBinary({
     stdinInput: stdinJson,
     proverBin,
     defaultBinPath: getDefaultStarkProverPath(),
-    buildHint: "cargo build --release --manifest-path stark/prover/Cargo.toml",
+    buildHint: "cargo +nightly-2026-01-15 build --release --manifest-path stark/hidden/prover/Cargo.toml",
     wslDistro,
     captureStdout,
   });

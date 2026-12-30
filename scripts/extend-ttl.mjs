@@ -55,6 +55,26 @@ export const STARK_PIN_CONTRACT =
 export const STARK_REBIND_ACCOUNT =
   "GAQ5IO2WLHVAJQKUINPYAHFZLFNQOAOLZZWTOXIGCRXVYHYJDILPAJPF";
 
+// Scalar-hiding S-two Circle STARK path (v0002, no Ed25519 scalar on-chain).
+export const STARK_HIDDEN_TABLE_CONTRACT =
+  "CAYYLAL6NEO2FBYJSOD3G5KJS74MNBHHHE4N4GSQLSONZYFJ6U3ZNIQN";
+export const STARK_HIDDEN_TABLE_WASM_HASH =
+  "e0c45dbf803d7651a929578bc3d2875ef92cfbd13bc007b4042b6ebe9abb1bec";
+export const STARK_HIDDEN_VERIFIER_CONTRACT =
+  "CC7ZV4OAZNH623VN3OVXZBKSX4YILSYUTHOQIQEDOTRAGOUTON7ZP2BV";
+export const STARK_HIDDEN_VERIFIER_WASM_HASH =
+  "415ecb8d58eb35a4066ef7fdf78ab245c0d8f3fe1ebae40d5f6820b515d3f1f9";
+export const STARK_HIDDEN_RECOVERY_CONTRACT =
+  "CDXCOYVIDJQ3NG32XINMOGKZHR2ORFYCGBATFBXLCHVDJRYTV34TPNFP";
+export const STARK_HIDDEN_RECOVERY_WASM_HASH =
+  "abaaa985f915c480dc7e1f5e13609c04f55f022371f74f988c9c28d6646bf2b9";
+export const STARK_HIDDEN_PIN_CONTRACT =
+  "CABNVYSURDGENYXGCTCW5VUPYI67LHHJNXF3FNCEBXMC3ZVIZC5QJO26";
+export const STARK_HIDDEN_RECORDED_ACCOUNT =
+  "GB6AWADHOGNVWOI3JFDDVASFUUKMUT4TI5OAKP7MCZZG7GJBYCOUODNQ";
+export const STARK_HIDDEN_REBIND_ACCOUNT =
+  "GAORTQWA4DCBFAGCKEPFHHQDHST5SX43FEOFYI4PHM67DCXFP4VJ24J5";
+
 // Example voting app (contracts/example-vote), reading RECOVERY_PIN_CONTRACT, and its two disposable members:
 // A was pinned before the cutoff ledger, B after it.
 export const EXAMPLE_VOTE_CONTRACT =
@@ -98,6 +118,16 @@ export function buildTtlLedgerKeys() {
   const exampleVoteScAddr = Address.fromString(EXAMPLE_VOTE_CONTRACT).toScAddress();
   const exampleMemberBytes = Buffer.from(StrKey.decodeEd25519PublicKey(EXAMPLE_VOTE_MEMBER_A));
   const exampleLateMemberBytes = Buffer.from(StrKey.decodeEd25519PublicKey(EXAMPLE_VOTE_MEMBER_B));
+  const hiddenTableScAddr = Address.fromString(STARK_HIDDEN_TABLE_CONTRACT).toScAddress();
+  const hiddenVerifierScAddr = Address.fromString(STARK_HIDDEN_VERIFIER_CONTRACT).toScAddress();
+  const hiddenRecoveryScAddr = Address.fromString(STARK_HIDDEN_RECOVERY_CONTRACT).toScAddress();
+  const hiddenPinScAddr = Address.fromString(STARK_HIDDEN_PIN_CONTRACT).toScAddress();
+  const hiddenRecordedPubkeyBytes = Buffer.from(
+    StrKey.decodeEd25519PublicKey(STARK_HIDDEN_RECORDED_ACCOUNT)
+  );
+  const hiddenRebindPubkeyBytes = Buffer.from(
+    StrKey.decodeEd25519PublicKey(STARK_HIDDEN_REBIND_ACCOUNT)
+  );
 
   return [
     {
@@ -469,6 +499,161 @@ export function buildTtlLedgerKeys() {
           key: xdr.ScVal.scvVec([
             xdr.ScVal.scvSymbol("Pin"),
             xdr.ScVal.scvBytes(exampleLateMemberBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Table instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenTableScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Table WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_HIDDEN_TABLE_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Verifier instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenVerifierScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Verifier WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_HIDDEN_VERIFIER_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Recovery instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenRecoveryScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Recovery WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_HIDDEN_RECOVERY_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Pin instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenPinScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Binding (GB6AWADH...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Binding"),
+            xdr.ScVal.scvBytes(hiddenRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Nonce (GB6AWADH...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(hiddenRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Pin record (GB6AWADH...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenPinScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Pin"),
+            xdr.ScVal.scvBytes(hiddenRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Binding (GAORTQWA...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Binding"),
+            xdr.ScVal.scvBytes(hiddenRebindPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Nonce (GAORTQWA...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(hiddenRebindPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Pin record (GAORTQWA...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: hiddenPinScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Pin"),
+            xdr.ScVal.scvBytes(hiddenRebindPubkeyBytes),
           ]),
           durability: xdr.ContractDataDurability.persistent,
         })

@@ -3,12 +3,14 @@ import { STARK_RECOVERY_CONTRACT } from "../data/recordedEvidence.ts";
 import type { StarkRecoveryBundle } from "./soroban.ts";
 import { assertBundleIdentity, validateHexField } from "./validateBundle.ts";
 
-/** A STARK bundle is about 184 KB of JSON (an ~84 KB proof in hex). */
+/** A STARK bundle is about 228 KB of JSON (an ~107 KB proof in hex). */
 export const MAX_STARK_BUNDLE_FILE_BYTES = 512 * 1024;
+
+export const EARLIER_SCALAR_BUNDLE_ERROR =
+  "This bundle was made for our earlier STARK version and contains a private scalar. Create a new one with the current CLI.";
 
 const HEX_BYTES: Record<string, number | undefined> = {
   ed25519_pubkey_hex: 32,
-  scalar_hex: 32,
   ml_dsa_pubkey_hex: 1312,
   ml_dsa_signature_hex: 2420,
   journal_hex: 196,
@@ -20,8 +22,11 @@ export function validateStarkBundle(raw: unknown): StarkRecoveryBundle {
     throw new Error("Invalid bundle format: root JSON value must be an object.");
   }
   const record = raw as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(record, "scalar_hex")) {
+    throw new Error(EARLIER_SCALAR_BUNDLE_ERROR);
+  }
   if (record.registry_address !== STARK_RECOVERY_CONTRACT) {
-    throw new Error(`Section 04b only simulates against StarkRecoveryContract ${STARK_RECOVERY_CONTRACT}.`);
+    throw new Error(`Section 04b only simulates against StarkHiddenRecoveryContract ${STARK_RECOVERY_CONTRACT}.`);
   }
   if (record.network_passphrase !== Networks.TESTNET) {
     throw new Error(`Invalid network_passphrase: this demo only accepts Stellar Testnet ("${Networks.TESTNET}").`);

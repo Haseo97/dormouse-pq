@@ -16,6 +16,7 @@ import {
   planTtlGroups,
 } from "./extend-ttl.mjs";
 import {
+  assertNoScalarInStarkBundle,
   assertNotMainnetAccount,
   assertPqKeyOutDoesNotExist,
   assertRegistryMatchesBeforeProving,
@@ -23,6 +24,7 @@ import {
   assertStarkRegistryMatchesBeforeProving,
   buildStarkProverStdinPayload,
   DEFAULT_TESTNET_REGISTRY,
+  DEFAULT_TESTNET_STARK_REGISTRY,
   MAINNET_PASSPHRASE,
   parseArgs,
   parseProverImageIdOutput,
@@ -30,6 +32,7 @@ import {
   readStarkProverConfig,
   resolveKeypairFromOpts,
   resolvePqKeyOutPath,
+  STARK_CIRCUIT_CONSTANTS_DIGEST,
   STARK_DOMAIN_TAG,
   STARK_PROOF_SYSTEM_ID,
   TESTNET_PASSPHRASE,
@@ -299,7 +302,7 @@ test("pinned zkvm/artifacts/pq-recovery-guest.bin has expected size and SHA-256"
   );
 });
 
-test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 11 STARK and 9 example app entries (31 total)", () => {
+test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and includes 11 earlier STARK, 9 example app, and 13 scalar-hiding STARK entries (44 total)", () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const fixturePath = path.resolve(__dirname, "./fixtures/ttl-ledger-keys-sdk14.json");
   const expectedKeys = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
@@ -308,7 +311,7 @@ test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 11 STARK 
     xdr_base64: entry.key.toXdr("base64"),
   }));
 
-  assert.equal(actualKeys.length, 31);
+  assert.equal(actualKeys.length, 44);
   assert.deepEqual(actualKeys.slice(0, 11), expectedKeys);
   assert.deepEqual(
     actualKeys.slice(11).map((e) => e.name),
@@ -333,9 +336,22 @@ test("buildTtlLedgerKeys preserves all 11 SDK 14.6.1 XDR keys and adds 11 STARK 
       "Example Nonce (GDLU4NKN...)",
       "Example Pin record (GDLU4NKN...)",
       "Example Late pin record (GAG3C6CD...)",
+      "Hidden STARK Table instance",
+      "Hidden STARK Table WASM code",
+      "Hidden STARK Verifier instance",
+      "Hidden STARK Verifier WASM code",
+      "Hidden STARK Recovery instance",
+      "Hidden STARK Recovery WASM code",
+      "Hidden STARK Pin instance",
+      "Hidden STARK Binding (GB6AWADH...)",
+      "Hidden STARK Nonce (GB6AWADH...)",
+      "Hidden STARK Pin record (GB6AWADH...)",
+      "Hidden STARK Binding (GAORTQWA...)",
+      "Hidden STARK Nonce (GAORTQWA...)",
+      "Hidden STARK Pin record (GAORTQWA...)",
     ]
   );
-  assert.equal(new Set(actualKeys.map((e) => e.xdr_base64)).size, 31);
+  assert.equal(new Set(actualKeys.map((e) => e.xdr_base64)).size, 44);
 });
 
 test("extend-ttl plans STARK and example app entries separately with default target 7083268 and --stark-extend-to override", () => {
@@ -377,7 +393,7 @@ test("extend-ttl plans STARK and example app entries separately with default tar
   assert.equal(fundedPlan.coreSpecs.length, 11);
   assert.equal(fundedPlan.coreExtendTo, 3_110_300);
   assert.equal(fundedPlan.starkToExtend.length, 0);
-  assert.equal(fundedPlan.starkSkipped.length, 20);
+  assert.equal(fundedPlan.starkSkipped.length, 33);
   assert.equal(fundedPlan.starkExtendTo, 692_539);
 
   // When some of these entries fall below the target, only those are scheduled in the separate group
@@ -386,7 +402,7 @@ test("extend-ttl plans STARK and example app entries separately with default tar
     stark: Boolean(s.stark),
     example: Boolean(s.example),
     found: true,
-    liveUntilLedger: /STARK Verifier|Example Vote 1/.test(s.name) ? 7_000_000 : hasTarget(s) ? 7_083_370 : 9_490_658,
+    liveUntilLedger: /^STARK Verifier|Example Vote 1/.test(s.name) ? 7_000_000 : hasTarget(s) ? 7_083_370 : 9_490_658,
   }));
   const partialPlan = planTtlGroups(specs, rowsPartial, {
     latestLedger: 6_390_729,
@@ -398,17 +414,17 @@ test("extend-ttl plans STARK and example app entries separately with default tar
     partialPlan.starkToExtend.map((s) => s.name),
     ["STARK Verifier instance", "STARK Verifier WASM code", "Example Vote 1 (GDLU4NKN...)"]
   );
-  assert.equal(partialPlan.starkSkipped.length, 17);
+  assert.equal(partialPlan.starkSkipped.length, 30);
   assert.equal(partialPlan.starkExtendTo, 692_539);
 
-  // Higher --stark-extend-to schedules all 20 of these entries with relative extendTo = target - latestLedger
+  // Higher --stark-extend-to schedules all 33 of these entries with relative extendTo = target - latestLedger
   const overridePlan = planTtlGroups(specs, rowsFunded, {
     latestLedger: 6_390_729,
     defaultExtendTo: 3_110_300,
     starkTargetLedger: 7_500_000,
   });
   assert.equal(overridePlan.coreSpecs.length, 11);
-  assert.equal(overridePlan.starkToExtend.length, 20);
+  assert.equal(overridePlan.starkToExtend.length, 33);
   assert.equal(overridePlan.starkSkipped.length, 0);
   assert.equal(overridePlan.starkExtendTo, 7_500_000 - 6_390_729);
 });
@@ -431,21 +447,57 @@ test("prove-recovery --stark parses flags, verifies prover config, checks regist
   assert.equal(opts.registry, DEFAULT_TESTNET_REGISTRY);
   assert.equal(opts.nonce, "2");
 
-  // --print-config parser + mismatch rejection
-  const validOut = `PROOF_SYSTEM=${STARK_PROOF_SYSTEM_ID}\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nPREPROCESSED_ROOT_HEX=${"aa".repeat(32)}\n`;
+  const defaultStarkOpts = parseArgs(["--stark", "--random-demo"]);
+  assert.equal(defaultStarkOpts.registry, DEFAULT_TESTNET_STARK_REGISTRY);
+
+  // --print-config parser + mismatch rejection (pins CIRCUIT_CONSTANTS_DIGEST and refuses earlier PREPROCESSED_ROOT_HEX)
+  const validOut = `PROOF_SYSTEM=${STARK_PROOF_SYSTEM_ID}\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nCIRCUIT_CONSTANTS_DIGEST=${STARK_CIRCUIT_CONSTANTS_DIGEST}\n`;
   const parsed = parseStarkProverConfigOutput(validOut);
   assert.equal(parsed.proofSystem, STARK_PROOF_SYSTEM_ID);
   assert.equal(parsed.domainTag, STARK_DOMAIN_TAG);
+  assert.equal(parsed.circuitConstantsDigest, STARK_CIRCUIT_CONSTANTS_DIGEST);
+
+  assert.throws(
+    () =>
+      parseStarkProverConfigOutput(
+        `PROOF_SYSTEM=${STARK_PROOF_SYSTEM_ID}\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nPREPROCESSED_ROOT_HEX=${"aa".repeat(32)}\n`
+      ),
+    /REFUSED:.*--print-config/i
+  );
 
   assert.throws(
     () =>
       readStarkProverConfig({
         runStark: () => ({
           status: 0,
-          stdout: `PROOF_SYSTEM=wrong\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nPREPROCESSED_ROOT_HEX=${"aa".repeat(32)}\n`,
+          stdout: `PROOF_SYSTEM=wrong\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nCIRCUIT_CONSTANTS_DIGEST=${STARK_CIRCUIT_CONSTANTS_DIGEST}\n`,
         }),
       }),
     /REFUSED:.*STARK prover config mismatch/i
+  );
+
+  assert.throws(
+    () =>
+      readStarkProverConfig({
+        runStark: () => ({
+          status: 0,
+          stdout: `PROOF_SYSTEM=${STARK_PROOF_SYSTEM_ID}\nDOMAIN_TAG=${STARK_DOMAIN_TAG}\nCIRCUIT_CONSTANTS_DIGEST=${"00".repeat(32)}\n`,
+        }),
+      }),
+    /REFUSED:.*STARK prover config mismatch/i
+  );
+
+  // Bundles containing scalar_hex must be refused
+  assert.doesNotThrow(() =>
+    assertNoScalarInStarkBundle({ proof_system: STARK_PROOF_SYSTEM_ID, proof_hex: "00" })
+  );
+  assert.throws(
+    () =>
+      assertNoScalarInStarkBundle({
+        proof_system: STARK_PROOF_SYSTEM_ID,
+        scalar_hex: "11".repeat(32),
+      }),
+    /REFUSED:.*scalar_hex/i
   );
 
   // Missing contract address rejected

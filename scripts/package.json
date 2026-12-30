@@ -7,7 +7,8 @@
     "parity": "node verify-stellar-sdk-parity.mjs",
     "extend-ttl": "node extend-ttl.mjs",
     "ttl:check": "node extend-ttl.mjs --check",
-    "verify": "node verify-claims.mjs"
+    "verify": "node verify-claims.mjs",
+    "compare": "node compare-scalar-exposure.mjs 974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.5.0"

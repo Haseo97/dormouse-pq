@@ -34,9 +34,11 @@ import { runHostBinary, runStarkProverBinary, toHostPath } from "./host-runner.m
 export const DEFAULT_TESTNET_REGISTRY =
   "CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPMAVAY2O4V";
 export const DEFAULT_TESTNET_STARK_REGISTRY =
-  "CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI";
-export const STARK_PROOF_SYSTEM_ID = "s2-stark-j96_b8_q22_p16-v1";
-export const STARK_DOMAIN_TAG = "dormouse-pq/stark-recovery/v0001";
+  "CDXCOYVIDJQ3NG32XINMOGKZHR2ORFYCGBATFBXLCHVDJRYTV34TPNFP";
+export const STARK_PROOF_SYSTEM_ID = "s2-stark-hidden-b8_q21_p20_f3_l4-v2";
+export const STARK_DOMAIN_TAG = "dormouse-pq/stark-recovery/v0002";
+export const STARK_CIRCUIT_CONSTANTS_DIGEST =
+  "4130e255c3d229d69bbb3dac7bbfe3bda703a46977455771496c44b37e9565da";
 export const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
 export const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
 export const MAINNET_HORIZON = "https://horizon.stellar.org";
@@ -345,8 +347,8 @@ export function parseStarkProverConfigOutput(stdout) {
   const text = String(stdout || "");
   const psMatch = text.match(/PROOF_SYSTEM=(\S+)/);
   const dtMatch = text.match(/DOMAIN_TAG=(\S+)/);
-  const ppMatch = text.match(/PREPROCESSED_ROOT_HEX=([0-9a-f]{64})/i);
-  if (!psMatch || !dtMatch || !ppMatch) {
+  const cdMatch = text.match(/CIRCUIT_CONSTANTS_DIGEST=([0-9a-f]{64})/i);
+  if (!psMatch || !dtMatch || !cdMatch) {
     throw new Error(
       `REFUSED: Could not parse STARK prover --print-config output (${text.trim() || "<empty>"}).`
     );
@@ -354,7 +356,7 @@ export function parseStarkProverConfigOutput(stdout) {
   return {
     proofSystem: psMatch[1],
     domainTag: dtMatch[1],
-    preprocessedRootHex: ppMatch[1].toLowerCase(),
+    circuitConstantsDigest: cdMatch[1].toLowerCase(),
   };
 }
 
@@ -375,12 +377,24 @@ export function readStarkProverConfig({
     );
   }
   const cfg = parseStarkProverConfigOutput(proc.stdout);
-  if (cfg.proofSystem !== STARK_PROOF_SYSTEM_ID || cfg.domainTag !== STARK_DOMAIN_TAG) {
+  if (
+    cfg.proofSystem !== STARK_PROOF_SYSTEM_ID ||
+    cfg.domainTag !== STARK_DOMAIN_TAG ||
+    cfg.circuitConstantsDigest !== STARK_CIRCUIT_CONSTANTS_DIGEST
+  ) {
     throw new Error(
-      `REFUSED: STARK prover config mismatch (got ${cfg.proofSystem} / ${cfg.domainTag}, expected ${STARK_PROOF_SYSTEM_ID} / ${STARK_DOMAIN_TAG}).`
+      `REFUSED: STARK prover config mismatch (got ${cfg.proofSystem} / ${cfg.domainTag} / ${cfg.circuitConstantsDigest}, expected ${STARK_PROOF_SYSTEM_ID} / ${STARK_DOMAIN_TAG} / ${STARK_CIRCUIT_CONSTANTS_DIGEST}).`
     );
   }
   return cfg;
+}
+
+export function assertNoScalarInStarkBundle(bundle) {
+  if (bundle && Object.prototype.hasOwnProperty.call(bundle, "scalar_hex")) {
+    throw new Error(
+      "REFUSED: STARK bundle contains scalar_hex. Refusing to write a bundle that exposes the Ed25519 private scalar."
+    );
+  }
 }
 
 export function buildStarkProverStdinPayload({
@@ -544,13 +558,13 @@ Options:
   --mnemonic "<words>|-"       BIP-39 mnemonic (derives SEP-5 m/44'/148'/x' locally), or '-' to read from stdin
   --account-index <n>          SEP-5 account index (default: 0)
   --random-demo                Generate a fresh disposable Testnet keypair and tag bundle as demo_only
-  --stark                      Use Stage 3 S-two Circle STARK prover (no Groth16; opens Ed25519 scalar — post-Ed25519 retirement / disposable Testnet only)
+  --stark                      Use S-two Circle STARK prover (no Groth16; reveals neither seed nor Ed25519 private scalar; hiding is tested with no formal zero-knowledge proof and no independent review; disposable Testnet accounts only)
   --use-existing-pq-key        (--stark) Reuse existing .pq-key.json at --pq-key-out instead of creating a new one
-  --registry <C...>            Soroban RecoveryRegistry address (default Groth16: ${DEFAULT_TESTNET_REGISTRY})
+  --registry <C...>            Soroban RecoveryRegistry address (default Groth16: ${DEFAULT_TESTNET_REGISTRY}; default STARK: ${DEFAULT_TESTNET_STARK_REGISTRY})
   --nonce <n>                  Target account nonce (default: 0)
   --out <path>                 Output public JSON bundle path (default: recovery-bundle.json)
   --pq-key-out <path>          Output path for the secret ML-DSA-44 key file (default: --out with .json -> .pq-key.json; refuses to overwrite)
-  --prover-bin <path>          Path to prover binary (default: zkvm/target/release/pq-recovery-host, or stark/prover/target/release/dormouse-stark-prover with --stark)
+  --prover-bin <path>          Path to prover binary (default: zkvm/target/release/pq-recovery-host, or stark/hidden/prover/target/release/dormouse-stark-hidden-prover with --stark)
   --wsl-distro <name>          WSL2 distro name on Windows (default: Ubuntu)
   --allow-offline-check        Allow running if Mainnet Horizon or Testnet registry RPC cannot connect
 `);
@@ -572,10 +586,9 @@ async function main() {
   console.error("DORMOUSE (dormouse-pq) — STELLAR TESTNET PROTOTYPE ONLY!");
   console.error("WARNING: NEVER USE A REAL MAINNET SEED OR MNEMONIC!");
   if (opts.stark) {
-    console.error("MODE: Stage 3 S-two Circle STARK (no Groth16).");
-    console.error("WARNING: THIS PROOF OPENS THE ED25519 SCALAR (PRIVATE SCALAR) ON-CHAIN!");
-    console.error("ONLY for after Ed25519 retirement; disposable Testnet accounts ONLY.");
-    console.error("Blinding masks trace rows/rho; no formal ZK proof or cryptographic audit.");
+    console.error("MODE: Hash-based S-two Circle STARK (no Groth16).");
+    console.error("This proof reveals neither the seed nor the Ed25519 private scalar.");
+    console.error("Hiding is tested, with no formal zero-knowledge proof and no independent review. Disposable Testnet accounts only.");
   } else {
     console.error("Groth16/BN254 wrap is NOT quantum-safe. Proving runs locally (~5-7 min).");
   }
@@ -650,15 +663,17 @@ async function main() {
     }
 
     const bundle = JSON.parse(fs.readFileSync(outAbs, "utf8"));
+    assertNoScalarInStarkBundle(bundle);
     const enriched = {
       demo_only: opts.randomDemo,
       warning: opts.randomDemo
-        ? "DEMO DATA ONLY — STARK Stage 3 prototype bundle (opens Ed25519 scalar; disposable Testnet seed only; never use with an active account)."
-        : "TESTNET STARK RECOVERY BUNDLE — opens Ed25519 scalar (post-Ed25519 retirement / disposable Testnet only; never use with an active account).",
+        ? "DEMO DATA ONLY — S-two Circle STARK bundle. This proof reveals neither the seed nor the Ed25519 private scalar. Hiding is tested, with no formal zero-knowledge proof and no independent review. Disposable Testnet accounts only."
+        : "TESTNET STARK RECOVERY BUNDLE — This proof reveals neither the seed nor the Ed25519 private scalar. Hiding is tested, with no formal zero-knowledge proof and no independent review. Disposable Testnet accounts only.",
       key_source_kind: sourceKind,
       generated_at_utc: new Date().toISOString(),
       ...bundle,
     };
+    assertNoScalarInStarkBundle(enriched);
     fs.writeFileSync(outAbs, JSON.stringify(enriched, null, 2) + "\n");
     console.error(`SUCCESS: Public STARK recovery bundle written to ${outAbs}`);
     console.error(`SECRET ML-DSA-44 KEY FILE: ${pqKeyOutAbs}`);

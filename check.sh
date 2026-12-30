@@ -144,29 +144,35 @@ if [ "$WITH_ZKVM" -eq 1 ]; then
   run_group "6. zkVM ELF execution tests" cargo test --manifest-path zkvm/Cargo.toml
 fi
 
-# 7. Optional STARK contract & prover tests
+# 7. Optional STARK contract & prover tests (earlier v0001 + scalar-hiding v0002)
 if [ "$WITH_STARK" -eq 1 ]; then
   run_group "STARK contracts & stwo (cargo test)" cargo test --manifest-path stark/Cargo.toml
+  run_group "Hidden STARK contracts (cargo test)" cargo test --manifest-path stark/hidden/Cargo.toml
   UNAME_S="$(uname -s 2>/dev/null || echo "")"
   case "$UNAME_S" in
     MINGW*|MSYS*|CYGWIN*)
       if command -v dlltool >/dev/null 2>&1 && command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
         run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
+        run_group "Hidden STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/hidden/prover/Cargo.toml
       elif command -v wsl >/dev/null 2>&1; then
         PROVER_WIN_DIR="$(cygpath -w "$SCRIPT_DIR/stark/prover")"
         PROVER_WSL_DIR="$(wsl -e wslpath -u "$PROVER_WIN_DIR" | tr -d '\r')"
         run_group "STARK prover & B.1-B.5 (WSL2 nightly)" wsl -e bash -lc "cd '$PROVER_WSL_DIR' && cargo test --release"
+        HIDDEN_PROVER_WIN_DIR="$(cygpath -w "$SCRIPT_DIR/stark/hidden/prover")"
+        HIDDEN_PROVER_WSL_DIR="$(wsl -e wslpath -u "$HIDDEN_PROVER_WIN_DIR" | tr -d '\r')"
+        run_group "Hidden STARK prover & B.1-B.5 (WSL2)" wsl -e bash -lc "cd '$HIDDEN_PROVER_WSL_DIR' && cargo test --release"
       else
         echo ""
-        echo "[NOTE] Skipping stark/prover nightly tests: Windows GNU dlltool not found and WSL2 unavailable."
+        echo "[NOTE] Skipping STARK prover nightly tests: Windows GNU dlltool not found and WSL2 unavailable."
       fi
       ;;
     *)
       if command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
         run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
+        run_group "Hidden STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/hidden/prover/Cargo.toml
       else
         echo ""
-        echo "[NOTE] Skipping stark/prover nightly tests: rustup toolchain 'nightly-2026-01-15' not installed."
+        echo "[NOTE] Skipping STARK prover nightly tests: rustup toolchain 'nightly-2026-01-15' not installed."
       fi
       ;;
   esac

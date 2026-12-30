@@ -9,11 +9,11 @@ import {
   RECORDED_TESTNET_TXS,
   RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
-  STARK_PREPROCESSED_ROOT,
   STARK_REBIND_DEMO,
   STARK_RECORDED_TX,
   STARK_RECOVERY_CONTRACT,
   STARK_RECOVERY_PIN_CONTRACT,
+  STARK_TABLE_CONTRACT,
   STARK_VERIFIER_CONTRACT,
   VERIFIER_V32_CONTRACT,
 } from "./data/recordedEvidence";
@@ -198,10 +198,10 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     expected: "INVALID_ZK_PROOF",
   },
   {
-    id: "unclamped_scalar",
-    title: "Unclamped Ed25519 Scalar",
+    id: "foreign_proof",
+    title: "Proof of Another Account",
     description:
-      "Sets a low bit on scalar[0], failing the RFC 8032 clamping check inside StarkVerifierContract.",
+      "Puts the valid STARK proof of a different account into this bundle. All journal checks pass, and the verifier rejects the proof.",
     expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
     expected: "INVALID_ZK_PROOF",
   },
@@ -585,11 +585,32 @@ export default function App() {
     setStarkSimLoading(false);
   }
 
+  async function loadForeignStarkProofHex(current: StarkRecoveryBundle): Promise<string> {
+    if (STARK_DEMO_BUNDLE.ed25519_pubkey_hex !== current.ed25519_pubkey_hex) {
+      return STARK_DEMO_BUNDLE.proof_hex;
+    }
+    for (const spare of STARK_SPARES) {
+      const candidate = await spare
+        .load()
+        .then((m) => validateStarkBundle(m.default))
+        .catch(() => null);
+      if (candidate && candidate.ed25519_pubkey_hex !== current.ed25519_pubkey_hex) {
+        return candidate.proof_hex;
+      }
+    }
+    throw new Error("Could not load a spare STARK bundle for another account.");
+  }
+
   async function runStarkAttacks(ids: StarkAttackId[]) {
     const epoch = starkEpoch.current;
     for (const id of ids) {
       setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
-      const outcome = await simulateStarkAttackScenario(starkBundle, id);
+      let foreignProofHex: string | undefined;
+      if (id === "foreign_proof") {
+        foreignProofHex = await loadForeignStarkProofHex(starkBundle);
+        if (epoch !== starkEpoch.current) return;
+      }
+      const outcome = await simulateStarkAttackScenario(starkBundle, id, { foreignProofHex });
       if (epoch !== starkEpoch.current) return;
       setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: false, outcome } }));
     }
@@ -1795,8 +1816,15 @@ export default function App() {
                   </span>
                 </div>
                 <div className="kv-row">
-                  <span>preprocessed_root</span>
-                  <span className="kv-val">{shortMiddle(STARK_PREPROCESSED_ROOT, 8, 8)}</span>
+                  <span>stark_table</span>
+                  <a
+                    className="kv-val"
+                    href={`${EXPLORER_CONTRACT_BASE}${STARK_TABLE_CONTRACT}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {shortMiddle(STARK_TABLE_CONTRACT, 6, 6)} ↗
+                  </a>
                 </div>
               </div>
 

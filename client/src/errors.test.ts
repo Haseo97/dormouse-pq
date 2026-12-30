@@ -72,8 +72,8 @@ test("labels STARK proof rejections (#2) as stark_verifier without changing the 
   const stark2 = mapStarkSimulationError("HostError: Error(Contract, #2)");
   assert.equal(stark2.code, "INVALID_ZK_PROOF");
   assert.equal(stark2.layer, "stark_verifier");
-  assert.equal(stark2.title, "STARK proof or scalar check rejected");
-  assert.match(stark2.message, /StarkVerifierContract rejected the S-two STARK proof/);
+  assert.equal(stark2.title, "STARK proof rejected");
+  assert.match(stark2.message, /StarkHiddenVerifierContract rejected the S-two STARK proof/);
 
   assert.equal(mapSorobanRecoveryError("HostError: Error(Contract, #2)").layer, "risc0_verifier");
 

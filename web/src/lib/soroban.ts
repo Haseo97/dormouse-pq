@@ -108,7 +108,6 @@ export interface StarkRecoveryBundle {
   proof_system: string;
   stellar_g_address: string;
   ed25519_pubkey_hex: string;
-  scalar_hex: string;
   ml_dsa_pubkey_hex: string;
   ml_dsa_pubkey_hash_hex: string;
   ml_dsa_signature_hex: string;
@@ -138,7 +137,7 @@ export type StarkAttackId =
   | "wrong_network"
   | "wrong_registry"
   | "tampered_proof"
-  | "unclamped_scalar"
+  | "foreign_proof"
   | "corrupt_ml_dsa_sig";
 
 export interface SubmitOutcome {
@@ -638,7 +637,6 @@ export const TESTNET_TX_SIZE_LIMIT = 132_096;
 
 function buildStarkRegisterArgs(params: {
   ed25519_pubkey_hex: string;
-  scalar_hex: string;
   ml_dsa_pubkey_hex: string;
   ml_dsa_signature_hex: string;
   journal_hex: string;
@@ -646,7 +644,6 @@ function buildStarkRegisterArgs(params: {
 }): xdr.ScVal[] {
   return [
     toScBytes(params.ed25519_pubkey_hex),
-    toScBytes(params.scalar_hex),
     toScBytes(params.ml_dsa_pubkey_hex),
     toScBytes(params.ml_dsa_signature_hex),
     toScBytes(params.journal_hex),
@@ -690,11 +687,11 @@ export async function simulateStarkRegisterRecovery(
 
 export async function simulateStarkAttackScenario(
   bundle: StarkRecoveryBundle,
-  attack: StarkAttackId
+  attack: StarkAttackId,
+  options?: { foreignProofHex?: string }
 ): Promise<SimulationOutcome> {
   const mutated = {
     ed25519_pubkey_hex: bundle.ed25519_pubkey_hex,
-    scalar_hex: bundle.scalar_hex,
     ml_dsa_pubkey_hex: bundle.ml_dsa_pubkey_hex,
     ml_dsa_signature_hex: bundle.ml_dsa_signature_hex,
     journal_hex: bundle.journal_hex,
@@ -724,10 +721,11 @@ export async function simulateStarkAttackScenario(
       mutated.proof_hex = uint8ArrayToHex(proofBytes);
       break;
     }
-    case "unclamped_scalar": {
-      const scBytes = hexToUint8Array(bundle.scalar_hex);
-      scBytes[0] |= 0x01;
-      mutated.scalar_hex = uint8ArrayToHex(scBytes);
+    case "foreign_proof": {
+      if (!options?.foreignProofHex) {
+        throw new Error("Foreign STARK proof is required for the foreign_proof attack check.");
+      }
+      mutated.proof_hex = options.foreignProofHex;
       break;
     }
     case "corrupt_ml_dsa_sig":

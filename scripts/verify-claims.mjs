@@ -24,6 +24,15 @@ import {
   RECOVERY_PIN_WASM_HASH,
   REGISTRY_V2_CONTRACT,
   REGISTRY_V2_WASM_HASH,
+  STARK_HIDDEN_PIN_CONTRACT,
+  STARK_HIDDEN_REBIND_ACCOUNT,
+  STARK_HIDDEN_RECORDED_ACCOUNT,
+  STARK_HIDDEN_RECOVERY_CONTRACT,
+  STARK_HIDDEN_RECOVERY_WASM_HASH,
+  STARK_HIDDEN_TABLE_CONTRACT,
+  STARK_HIDDEN_TABLE_WASM_HASH,
+  STARK_HIDDEN_VERIFIER_CONTRACT,
+  STARK_HIDDEN_VERIFIER_WASM_HASH,
   STARK_PIN_CONTRACT,
   STARK_REBIND_ACCOUNT,
   STARK_RECORDED_ACCOUNT,
@@ -56,17 +65,38 @@ const STARK_REGISTER_RECOVERY_TX =
   "ec49c4c0ece553edaf6aeab4961c406e04fea9c43dcc49a8a5556fc8ee4c99d7";
 const EXPECTED_STARK_BOUND_LEDGER = 6399939;
 const STARK_PIN_TXS = [
-  ["STARK pin deploy tx", "e5661f8388cc27a6ada28ac1a8e61f184fa0b90075a8e8140e7586c832863c60"],
-  ["STARK pin tx (recorded account)", "081a209cf521eb36c1f7ceb66794bea27a283acf0e421b4ccf5f6adadad2412d"],
-  ["STARK re-bind demo: owner register_recovery tx", "33e5058f9203df5f4b82340329e1d5858b64fae7fe359711f5b5fe26d90620b2"],
-  ["STARK re-bind demo: pin tx", "881637a30ff90a0430cd4aec151d614bfe95c947198fa3a5dafa5635171685e9"],
-  ["STARK re-bind demo: second register_recovery tx", "49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b"],
-  ["STARK pin and re-bind TTL extension tx", "4f89cd523c5cd588098b4e08be963dc4fdbe9c2dec36b034db3569922147248b"],
+  ["Earlier STARK pin deploy tx", "e5661f8388cc27a6ada28ac1a8e61f184fa0b90075a8e8140e7586c832863c60"],
+  ["Earlier STARK pin tx (recorded account)", "081a209cf521eb36c1f7ceb66794bea27a283acf0e421b4ccf5f6adadad2412d"],
+  ["Earlier STARK re-bind demo: owner register_recovery tx", "33e5058f9203df5f4b82340329e1d5858b64fae7fe359711f5b5fe26d90620b2"],
+  ["Earlier STARK re-bind demo: pin tx", "881637a30ff90a0430cd4aec151d614bfe95c947198fa3a5dafa5635171685e9"],
+  ["Earlier STARK re-bind demo: second register_recovery tx", "49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b"],
+  ["Earlier STARK pin and re-bind TTL extension tx", "4f89cd523c5cd588098b4e08be963dc4fdbe9c2dec36b034db3569922147248b"],
+];
+const STARK_HIDDEN_REGISTER_RECOVERY_TX =
+  "f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec";
+const EXPECTED_STARK_HIDDEN_BOUND_LEDGER = 6519110;
+const STARK_HIDDEN_TXS = [
+  ["STARK table deploy tx", "8697cc5be48dd8ab9b6a9daf5b1908a929b39b38a2a68a5b05fb3ef6870dc867"],
+  ["STARK verifier deploy tx", "8d61c4eb2f263082bf3a6e0923f258a4e8e6a0e1c5e9c214502f69d6e255f2b8"],
+  ["STARK recovery deploy tx", "af9b336e3c252daf6214188c42cd7e5d0f5ecc2564c649c6b641a0351143571b"],
+  ["STARK pin deploy tx", "07fdfc2c76c0a95deae72462797f89f4561029ce292cf0deb4ae3c59c4f71e48"],
+  ["STARK deploy TTL extension tx", "45a2b8623ee51c0210241e0f857a7fd5d6f1b23388a9d34023fdeda5da988b7c"],
+  ["STARK comparison earlier register_recovery tx", "974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf"],
+  ["STARK pin tx (recorded account)", "b783b9e36f29480dc9d58226973a1761c84aa507a31807601e2b685c9cdff9f8"],
+  ["STARK recorded binding TTL extension tx", "0af5b85408fdbc1b71761329e4cf44d3152caba014fe4171816c08a94c1a22a9"],
+  ["STARK re-bind demo: owner register_recovery tx", "44b3c0f61d10fe14d4b9236375c8ae5cc35e0bb41da7c1d15841ee5c39135686"],
+  ["STARK re-bind demo: pin tx", "a598b3889c52d955152a009181ba6503219d4c80337f2d020d7cfc43429cf0cd"],
+  ["STARK re-bind demo: second register_recovery tx", "620be75dbb73ad5b1cbc24eb2dba88bab6040219b95e7e01720116ae6de836b0"],
+  ["STARK re-bind demo TTL extension tx", "14233577b7ad19feb7935fd6fb1f8fce97df0a44be6a8a9272a53ef0f0c3d320"],
 ];
 const STARK_MIN_TTL_LEDGER = 7_083_268;
 const EXPECTED_STARK_REGISTRY_ID = crypto
   .createHash("sha256")
   .update(STARK_RECOVERY_CONTRACT, "utf8")
+  .digest("hex");
+const EXPECTED_STARK_HIDDEN_REGISTRY_ID = crypto
+  .createHash("sha256")
+  .update(STARK_HIDDEN_RECOVERY_CONTRACT, "utf8")
   .digest("hex");
 
 const EXAMPLE_VOTE_CUTOFF_LEDGER = 6439690;
@@ -298,16 +328,228 @@ async function main() {
     spareFiles: [1, 2, 3, 4, 5].map((n) => `judge-bundles/judge-${n}.json`),
   });
 
-  // 6. Stage 3 S-two STARK contracts, config, live tx, binding, and unspent demo nonce
+  // 6. Scalar-hiding S-two STARK contracts (v0002), config, live txs, binding, pin, and unspent demo nonce
+  await checkContractAndWasm(
+    server,
+    "STARK Table",
+    STARK_HIDDEN_TABLE_CONTRACT,
+    STARK_HIDDEN_TABLE_WASM_HASH
+  );
   await checkContractAndWasm(
     server,
     "STARK Verifier",
+    STARK_HIDDEN_VERIFIER_CONTRACT,
+    STARK_HIDDEN_VERIFIER_WASM_HASH
+  );
+  await checkContractAndWasm(
+    server,
+    "STARK Recovery",
+    STARK_HIDDEN_RECOVERY_CONTRACT,
+    STARK_HIDDEN_RECOVERY_WASM_HASH
+  );
+
+  // Verify verifier instance storage pins DataKey::Table == STARK_HIDDEN_TABLE_CONTRACT
+  try {
+    const verInstKey = xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: Address.fromString(STARK_HIDDEN_VERIFIER_CONTRACT).toScAddress(),
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent,
+      })
+    );
+    const verRes = await server.getLedgerEntries(verInstKey);
+    const verEntry = verRes.entries?.[0];
+    if (!verEntry) {
+      report("FAIL", "STARK Verifier config.table", "verifier instance missing");
+    } else {
+      const cd = xdr.expectUnionVariant(verEntry.val, "contractData").contractData;
+      const inst = xdr.expectUnionVariant(cd.val, "scvContractInstance").instance;
+      const storage = inst.storage ?? [];
+      let foundTable = "";
+      for (const pair of storage) {
+        const k = scValToNative(pair.key);
+        if ((Array.isArray(k) && k[0] === "Table") || k === "Table") {
+          foundTable = String(scValToNative(pair.val));
+        }
+      }
+      if (foundTable === STARK_HIDDEN_TABLE_CONTRACT) {
+        report("PASS", "STARK Verifier config.table", foundTable);
+      } else {
+        report(
+          "FAIL",
+          "STARK Verifier config.table",
+          `expected ${STARK_HIDDEN_TABLE_CONTRACT}, got ${foundTable || "<missing>"}`
+        );
+      }
+    }
+  } catch (err) {
+    report("FAIL", "STARK Verifier config.table", err.message);
+  }
+
+  try {
+    const hcfg = await simulateReadOnly(server, STARK_HIDDEN_RECOVERY_CONTRACT, "get_config");
+    const hVerifier = String(hcfg?.verifier ?? "");
+    const hNetworkId = hcfg?.network_id ? Buffer.from(hcfg.network_id).toString("hex") : "";
+    const hRegistryId = hcfg?.registry_id ? Buffer.from(hcfg.registry_id).toString("hex") : "";
+
+    if (hVerifier === STARK_HIDDEN_VERIFIER_CONTRACT) {
+      report("PASS", "STARK Recovery config.verifier", hVerifier);
+    } else {
+      report(
+        "FAIL",
+        "STARK Recovery config.verifier",
+        `expected ${STARK_HIDDEN_VERIFIER_CONTRACT}, got ${hVerifier}`
+      );
+    }
+
+    if (hNetworkId === EXPECTED_NETWORK_ID) {
+      report("PASS", "STARK Recovery config.network_id", `${hNetworkId} (Testnet)`);
+    } else {
+      report(
+        "FAIL",
+        "STARK Recovery config.network_id",
+        `expected ${EXPECTED_NETWORK_ID}, got ${hNetworkId}`
+      );
+    }
+
+    if (hRegistryId === EXPECTED_STARK_HIDDEN_REGISTRY_ID) {
+      report(
+        "PASS",
+        "STARK Recovery config.registry_id",
+        `${hRegistryId} (SHA-256 of contract ID)`
+      );
+    } else {
+      report(
+        "FAIL",
+        "STARK Recovery config.registry_id",
+        `expected ${EXPECTED_STARK_HIDDEN_REGISTRY_ID}, got ${hRegistryId}`
+      );
+    }
+  } catch (err) {
+    report("FAIL", "STARK Recovery get_config", err.message);
+  }
+
+  await checkTxSuccess(
+    server,
+    "Recorded STARK register_recovery tx",
+    STARK_HIDDEN_REGISTER_RECOVERY_TX
+  );
+
+  try {
+    const hiddenRecPk = xdr.ScVal.scvBytes(
+      Buffer.from(StrKey.decodeEd25519PublicKey(STARK_HIDDEN_RECORDED_ACCOUNT))
+    );
+    const [hBinding, hNonceRaw] = await Promise.all([
+      simulateReadOnly(server, STARK_HIDDEN_RECOVERY_CONTRACT, "get_binding", [hiddenRecPk]),
+      simulateReadOnly(server, STARK_HIDDEN_RECOVERY_CONTRACT, "get_nonce", [hiddenRecPk]),
+    ]);
+    const hNonce = Number(hNonceRaw);
+
+    if (
+      hBinding &&
+      typeof hBinding === "object" &&
+      Number(hBinding.bound_at_ledger) === EXPECTED_STARK_HIDDEN_BOUND_LEDGER
+    ) {
+      const pkHash = hBinding.ml_dsa_pubkey_hash
+        ? Buffer.from(hBinding.ml_dsa_pubkey_hash).toString("hex")
+        : "";
+      report(
+        "PASS",
+        `STARK recorded binding (${STARK_HIDDEN_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+        `exists (bound_at_ledger=${hBinding.bound_at_ledger}, ml_dsa_pk_hash=${pkHash.slice(0, 12)}...)`
+      );
+    } else {
+      report(
+        "FAIL",
+        `STARK recorded binding (${STARK_HIDDEN_RECORDED_ACCOUNT})`,
+        `expected bound_at_ledger=${EXPECTED_STARK_HIDDEN_BOUND_LEDGER}, got ${JSON.stringify(hBinding)}`
+      );
+    }
+
+    if (hNonce === 1) {
+      report(
+        "PASS",
+        `STARK recorded account get_nonce (${STARK_HIDDEN_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+        "nonce == 1"
+      );
+    } else {
+      report(
+        "FAIL",
+        `STARK recorded account get_nonce (${STARK_HIDDEN_RECORDED_ACCOUNT})`,
+        `expected 1, got ${hNonce}`
+      );
+    }
+
+    const hiddenRebindPk = xdr.ScVal.scvBytes(
+      Buffer.from(StrKey.decodeEd25519PublicKey(STARK_HIDDEN_REBIND_ACCOUNT))
+    );
+    const hRebindNonce = Number(
+      await simulateReadOnly(server, STARK_HIDDEN_RECOVERY_CONTRACT, "get_nonce", [hiddenRebindPk])
+    );
+    report(
+      hRebindNonce === 2 ? "PASS" : "FAIL",
+      `STARK re-bind demo account get_nonce (${STARK_HIDDEN_REBIND_ACCOUNT.slice(0, 10)}...)`,
+      hRebindNonce === 2 ? "nonce == 2" : `expected 2, got ${hRebindNonce}`
+    );
+  } catch (err) {
+    report("FAIL", "STARK recorded account binding/nonce check", err.message);
+  }
+
+  await checkDemoNonce(server, {
+    label: "STARK demo bundle nonce",
+    contractId: STARK_HIDDEN_RECOVERY_CONTRACT,
+    file: "stark-demo-bundle.json",
+    spareFiles: [1, 2, 3].map((n) => `stark-spares/stark-spare-${n}.json`),
+  });
+
+  await checkContractAndWasm(server, "STARK Pin", STARK_HIDDEN_PIN_CONTRACT, RECOVERY_PIN_WASM_HASH);
+  try {
+    const hPinRegistry = String(
+      await simulateReadOnly(server, STARK_HIDDEN_PIN_CONTRACT, "get_registry")
+    );
+    if (hPinRegistry === STARK_HIDDEN_RECOVERY_CONTRACT) {
+      report("PASS", "STARK Pin get_registry", hPinRegistry);
+    } else {
+      report(
+        "FAIL",
+        "STARK Pin get_registry",
+        `expected ${STARK_HIDDEN_RECOVERY_CONTRACT}, got ${hPinRegistry}`
+      );
+    }
+  } catch (err) {
+    report("FAIL", "STARK Pin get_registry", err.message);
+  }
+  for (const [label, txHash] of STARK_HIDDEN_TXS) {
+    await checkTxSuccess(server, label, txHash);
+  }
+  for (const [label, account, expected] of [
+    ["STARK Pin status, recorded account", STARK_HIDDEN_RECORDED_ACCOUNT, "Pinned"],
+    ["STARK Pin status, re-bind demo account", STARK_HIDDEN_REBIND_ACCOUNT, "Rebound"],
+  ]) {
+    try {
+      const pk = xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(account)));
+      const raw = await simulateReadOnly(server, STARK_HIDDEN_PIN_CONTRACT, "status", [pk]);
+      const actual = Array.isArray(raw) ? raw[0] : raw;
+      report(
+        actual === expected ? "PASS" : "FAIL",
+        `${label} (${account.slice(0, 10)}...)`,
+        actual === expected ? actual : `expected ${expected}, got ${actual}`
+      );
+    } catch (err) {
+      report("FAIL", `${label} (${account.slice(0, 10)}...)`, err.message);
+    }
+  }
+
+  // 7. Earlier STARK contracts (v0001, scalar-revealing), config, live txs, binding, and pin
+  await checkContractAndWasm(
+    server,
+    "Earlier STARK Verifier",
     STARK_VERIFIER_CONTRACT,
     STARK_VERIFIER_WASM_HASH
   );
   await checkContractAndWasm(
     server,
-    "STARK Recovery",
+    "Earlier STARK Recovery",
     STARK_RECOVERY_CONTRACT,
     STARK_RECOVERY_WASM_HASH
   );
@@ -319,39 +561,43 @@ async function main() {
     const sRegistryId = scfg?.registry_id ? Buffer.from(scfg.registry_id).toString("hex") : "";
 
     if (sVerifier === STARK_VERIFIER_CONTRACT) {
-      report("PASS", "STARK Recovery config.verifier", sVerifier);
+      report("PASS", "Earlier STARK Recovery config.verifier", sVerifier);
     } else {
       report(
         "FAIL",
-        "STARK Recovery config.verifier",
+        "Earlier STARK Recovery config.verifier",
         `expected ${STARK_VERIFIER_CONTRACT}, got ${sVerifier}`
       );
     }
 
     if (sNetworkId === EXPECTED_NETWORK_ID) {
-      report("PASS", "STARK Recovery config.network_id", `${sNetworkId} (Testnet)`);
+      report("PASS", "Earlier STARK Recovery config.network_id", `${sNetworkId} (Testnet)`);
     } else {
       report(
         "FAIL",
-        "STARK Recovery config.network_id",
+        "Earlier STARK Recovery config.network_id",
         `expected ${EXPECTED_NETWORK_ID}, got ${sNetworkId}`
       );
     }
 
     if (sRegistryId === EXPECTED_STARK_REGISTRY_ID) {
-      report("PASS", "STARK Recovery config.registry_id", `${sRegistryId} (SHA-256 of contract ID)`);
+      report(
+        "PASS",
+        "Earlier STARK Recovery config.registry_id",
+        `${sRegistryId} (SHA-256 of contract ID)`
+      );
     } else {
       report(
         "FAIL",
-        "STARK Recovery config.registry_id",
+        "Earlier STARK Recovery config.registry_id",
         `expected ${EXPECTED_STARK_REGISTRY_ID}, got ${sRegistryId}`
       );
     }
   } catch (err) {
-    report("FAIL", "STARK Recovery get_config", err.message);
+    report("FAIL", "Earlier STARK Recovery get_config", err.message);
   }
 
-  await checkTxSuccess(server, "Recorded STARK register_recovery tx", STARK_REGISTER_RECOVERY_TX);
+  await checkTxSuccess(server, "Recorded Earlier STARK register_recovery tx", STARK_REGISTER_RECOVERY_TX);
 
   try {
     const starkRecPk = xdr.ScVal.scvBytes(
@@ -373,13 +619,13 @@ async function main() {
         : "";
       report(
         "PASS",
-        `STARK recorded binding (${STARK_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+        `Earlier STARK recorded binding (${STARK_RECORDED_ACCOUNT.slice(0, 10)}...)`,
         `exists (bound_at_ledger=${sBinding.bound_at_ledger}, ml_dsa_pk_hash=${pkHash.slice(0, 12)}...)`
       );
     } else {
       report(
         "FAIL",
-        `STARK recorded binding (${STARK_RECORDED_ACCOUNT})`,
+        `Earlier STARK recorded binding (${STARK_RECORDED_ACCOUNT})`,
         `expected bound_at_ledger=${EXPECTED_STARK_BOUND_LEDGER}, got ${JSON.stringify(sBinding)}`
       );
     }
@@ -387,45 +633,41 @@ async function main() {
     if (sNonce === 1) {
       report(
         "PASS",
-        `STARK recorded account get_nonce (${STARK_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+        `Earlier STARK recorded account get_nonce (${STARK_RECORDED_ACCOUNT.slice(0, 10)}...)`,
         "nonce == 1"
       );
     } else {
       report(
         "FAIL",
-        `STARK recorded account get_nonce (${STARK_RECORDED_ACCOUNT})`,
+        `Earlier STARK recorded account get_nonce (${STARK_RECORDED_ACCOUNT})`,
         `expected 1, got ${sNonce}`
       );
     }
   } catch (err) {
-    report("FAIL", "STARK recorded account binding/nonce check", err.message);
+    report("FAIL", "Earlier STARK recorded account binding/nonce check", err.message);
   }
 
-  await checkDemoNonce(server, {
-    label: "STARK demo bundle nonce",
-    contractId: STARK_RECOVERY_CONTRACT,
-    file: "stark-demo-bundle.json",
-    spareFiles: [1, 2, 3].map((n) => `stark-spares/stark-spare-${n}.json`),
-  });
-
-  // 7. Second Recovery Pin instance covering the STARK registry, and the live re-bind demo
-  await checkContractAndWasm(server, "STARK Pin", STARK_PIN_CONTRACT, RECOVERY_PIN_WASM_HASH);
+  await checkContractAndWasm(server, "Earlier STARK Pin", STARK_PIN_CONTRACT, RECOVERY_PIN_WASM_HASH);
   try {
     const pinRegistry = String(await simulateReadOnly(server, STARK_PIN_CONTRACT, "get_registry"));
     if (pinRegistry === STARK_RECOVERY_CONTRACT) {
-      report("PASS", "STARK Pin get_registry", pinRegistry);
+      report("PASS", "Earlier STARK Pin get_registry", pinRegistry);
     } else {
-      report("FAIL", "STARK Pin get_registry", `expected ${STARK_RECOVERY_CONTRACT}, got ${pinRegistry}`);
+      report(
+        "FAIL",
+        "Earlier STARK Pin get_registry",
+        `expected ${STARK_RECOVERY_CONTRACT}, got ${pinRegistry}`
+      );
     }
   } catch (err) {
-    report("FAIL", "STARK Pin get_registry", err.message);
+    report("FAIL", "Earlier STARK Pin get_registry", err.message);
   }
   for (const [label, txHash] of STARK_PIN_TXS) {
     await checkTxSuccess(server, label, txHash);
   }
   for (const [label, account, expected] of [
-    ["STARK Pin status, recorded account", STARK_RECORDED_ACCOUNT, "Pinned"],
-    ["STARK Pin status, re-bind demo account", STARK_REBIND_ACCOUNT, "Rebound"],
+    ["Earlier STARK Pin status, recorded account", STARK_RECORDED_ACCOUNT, "Pinned"],
+    ["Earlier STARK Pin status, re-bind demo account", STARK_REBIND_ACCOUNT, "Rebound"],
   ]) {
     try {
       const pk = xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(account)));

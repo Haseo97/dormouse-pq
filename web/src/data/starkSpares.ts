@@ -1,7 +1,7 @@
 /**
  * Unspent stand-ins for demo/stark-demo-bundle.json. Every bundle in this public repository can be
  * submitted by anyone, so Section 04b falls back to the first spare whose nonce is still 0. They are
- * loaded only when needed (about 184 KB each).
+ * loaded only when needed (about 228 KB each).
  */
 export const STARK_SPARES: readonly {
   label: string;
