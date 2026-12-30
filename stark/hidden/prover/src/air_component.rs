@@ -809,6 +809,9 @@ impl Component for HiddenComponent<'_> {
     }
 }
 
+// Adapted from StarkWare's S-two (commit d5a6afa9, Apache License 2.0, see stark/vendor/LICENSE):
+// crates/constraint-framework/src/prover/component_prover.rs. This covers `subdomain_eval_domain` and the
+// `ComponentProver` impl below. Changed for the fixed Dormouse trace and its in-memory public columns.
 fn subdomain_eval_domain(max_constraint_log_degree_bound: u32, log_expansion: u32) -> CircleDomain {
     let committed_domain =
         CanonicCoset::new(max_constraint_log_degree_bound + log_expansion).circle_domain();

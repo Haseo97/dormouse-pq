@@ -26,7 +26,7 @@ This runs on Testnet with Stage 1 (Protocol 30) only. It does not wait for Stage
 
 ## For Judges: Verify in 60 Seconds
 
-- **Try it live in 3 steps** *(verified on Testnet 2026-12-20; the official demo is simulate-only)*:
+- **Try it live in 3 steps** *(verified on Testnet 2026-12-31; the official demo is simulate-only)*:
   1. Click **Simulate on Testnet** → expect `SIMULATION PASSED (READ-ONLY — NONCE UNCHANGED)` and `37,154,252` CPU instructions.
   2. In **Section 02**, click **Run All 7 Live Attack Checks** → expect 7 `BLOCKED` results: `ML_DSA_KEY_MISMATCH (#10)`, `NONCE_MISMATCH (#13)`, `ACCOUNT_MISMATCH (#9)`, `NETWORK_MISMATCH (#11)`, `REGISTRY_MISMATCH (#12)`, `ML_DSA_SIGNATURE_INVALID` (`cap87_host`), `INVALID_ZK_PROOF (#2)`. If the Testnet RPC cannot be reached, a check shows `INCONCLUSIVE` instead.
   3. In **Section 03** (`GDAYWOPT...K3ZOIXAW`) → valid: `SIMULATION PASSED · CAP-87 ML-DSA-44 RETURNED TRUE`; tampered: `BLOCKED ON TESTNET · ML_DSA_SIGNATURE_INVALID (cap87_host)`.
@@ -435,4 +435,4 @@ cargo test --manifest-path stark/Cargo.toml && cargo test --manifest-path stark/
 
 Dormouse's own code is released under the [MIT License](./LICENSE). Copyright (c) 2026 Haseo (`Haseo97`).
 
-The vendored S-two code in `stark/vendor/` comes from [StarkWare](https://github.com/starkware-libs/stwo) and stays under the [Apache License 2.0](./stark/vendor/LICENSE). The same license covers `stark/verifier/src/soroban_keccak.rs` and `stark/hidden/verifier/src/soroban_keccak.rs`, which are adapted from S-two. The files changed, added, or adapted for this project are marked and listed in [docs/stark-path.md](./docs/stark-path.md#34-vendored-s-two-pin--modified-files).
+The vendored S-two code in `stark/vendor/` comes from [StarkWare](https://github.com/starkware-libs/stwo) and stays under the [Apache License 2.0](./stark/vendor/LICENSE). The same license covers `stark/verifier/src/soroban_keccak.rs`, `stark/hidden/verifier/src/soroban_keccak.rs`, and the marked part of `stark/hidden/prover/src/air_component.rs`, which are adapted from S-two. The files changed, added, or adapted for this project are marked and listed in [docs/stark-path.md](./docs/stark-path.md#34-vendored-s-two-pin--modified-files).

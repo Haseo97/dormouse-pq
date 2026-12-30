@@ -276,7 +276,7 @@ Modified for speed (section 3.5):
 
 Added for speed: `stark/vendor/stwo/src/core/fast_path_tests.rs` (tests that compare the faster code with reference formulas).
 
-Outside `stark/vendor/`, `stark/verifier/src/soroban_keccak.rs` is adapted from `core/channel/keccak256.rs` and `core/vcs_lifted/keccak256_merkle.rs` of the same commit. It uses the Soroban host function for Keccak-256 and stays under the Apache License 2.0.
+Outside `stark/vendor/`, `stark/verifier/src/soroban_keccak.rs` and `stark/hidden/verifier/src/soroban_keccak.rs` are adapted from `core/channel/keccak256.rs` and `core/vcs_lifted/keccak256_merkle.rs` of the same commit, and use the Soroban host function for Keccak-256. In `stark/hidden/prover/src/air_component.rs`, `subdomain_eval_domain` and the `ComponentProver` impl are adapted from `crates/constraint-framework/src/prover/component_prover.rs` of the same commit. All three stay under the Apache License 2.0.
 
 ### 3.5 Verifier CPU Optimization
 The verifier was rewritten to do the same checks with less arithmetic.
