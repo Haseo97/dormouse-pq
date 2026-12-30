@@ -1036,16 +1036,18 @@ export default function App() {
               <div className="step-num mono">STEP 01</div>
               <h3>Prove you know the seed</h3>
               <p className="small muted">
-                Prove inside the RISC Zero zkVM that your private Ed25519 seed hashes via SHA-512 to
-                the dormant account&apos;s public key, wrapped to Groth16 for Soroban verification.
+                Prove that your private Ed25519 seed leads, through SHA-512, to the dormant
+                account&apos;s public key. Use RISC Zero with a Groth16 wrap, or an S-two STARK
+                (experimental).
               </p>
             </div>
             <div className="card step-card">
               <div className="step-num mono">STEP 02</div>
-              <h3>Registry v2 verifies on-chain</h3>
+              <h3>Soroban verifies on-chain</h3>
               <p className="small muted">
-                Registry v2 runs journal pre-checks, verifies your CAP-87 ML-DSA-44
-                proof-of-possession signature, and checks the Groth16 proof on-chain.
+                The contract runs journal pre-checks, verifies your CAP-87 ML-DSA-44
+                proof-of-possession signature, and checks the proof. Registry v2 takes Groth16, and a
+                separate contract takes the STARK.
               </p>
             </div>
             <div className="card step-card">
