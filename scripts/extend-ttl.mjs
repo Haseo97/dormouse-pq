@@ -55,25 +55,43 @@ export const STARK_PIN_CONTRACT =
 export const STARK_REBIND_ACCOUNT =
   "GAQ5IO2WLHVAJQKUINPYAHFZLFNQOAOLZZWTOXIGCRXVYHYJDILPAJPF";
 
-// Scalar-hiding S-two Circle STARK path (v0002, no Ed25519 scalar on-chain).
-export const STARK_HIDDEN_TABLE_CONTRACT =
+// Earlier scalar-hiding S-two Circle STARK deployment (v0002, before the CPU optimization).
+export const STARK_HIDDEN_EARLIER_TABLE_CONTRACT =
   "CAYYLAL6NEO2FBYJSOD3G5KJS74MNBHHHE4N4GSQLSONZYFJ6U3ZNIQN";
-export const STARK_HIDDEN_TABLE_WASM_HASH =
+export const STARK_HIDDEN_EARLIER_TABLE_WASM_HASH =
   "e0c45dbf803d7651a929578bc3d2875ef92cfbd13bc007b4042b6ebe9abb1bec";
-export const STARK_HIDDEN_VERIFIER_CONTRACT =
+export const STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT =
   "CC7ZV4OAZNH623VN3OVXZBKSX4YILSYUTHOQIQEDOTRAGOUTON7ZP2BV";
-export const STARK_HIDDEN_VERIFIER_WASM_HASH =
+export const STARK_HIDDEN_EARLIER_VERIFIER_WASM_HASH =
   "415ecb8d58eb35a4066ef7fdf78ab245c0d8f3fe1ebae40d5f6820b515d3f1f9";
-export const STARK_HIDDEN_RECOVERY_CONTRACT =
+export const STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT =
   "CDXCOYVIDJQ3NG32XINMOGKZHR2ORFYCGBATFBXLCHVDJRYTV34TPNFP";
+export const STARK_HIDDEN_EARLIER_PIN_CONTRACT =
+  "CABNVYSURDGENYXGCTCW5VUPYI67LHHJNXF3FNCEBXMC3ZVIZC5QJO26";
+export const STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT =
+  "GB6AWADHOGNVWOI3JFDDVASFUUKMUT4TI5OAKP7MCZZG7GJBYCOUODNQ";
+export const STARK_HIDDEN_EARLIER_REBIND_ACCOUNT =
+  "GAORTQWA4DCBFAGCKEPFHHQDHST5SX43FEOFYI4PHM67DCXFP4VJ24J5";
+
+// Current scalar-hiding S-two Circle STARK deployment (v0002, cheaper constraint & table eval).
+export const STARK_HIDDEN_TABLE_CONTRACT =
+  "CBQ3Z4PPYK2HLQREVSWGHPNRI6GMURMXVY23EUT2NUWUMXSNW5ISD263";
+export const STARK_HIDDEN_TABLE_WASM_HASH =
+  "c2267f2e4762749d686fc1db20b9830c2bf784de3bed72214ac216471b9b544c";
+export const STARK_HIDDEN_VERIFIER_CONTRACT =
+  "CBDFFO64NIK77M6Z43LCX32ZE42FCQAIBZZ5465IR7HA555AKJRSWD2O";
+export const STARK_HIDDEN_VERIFIER_WASM_HASH =
+  "aaf864820598f28bb2cdb05bdc812d040017544bc730014010211fd760eedb26";
+export const STARK_HIDDEN_RECOVERY_CONTRACT =
+  "CBQTJG5C2FFWKR32GED4TNCKD342VUTNIG5UGS67JKJBAZVC56R46SHU";
 export const STARK_HIDDEN_RECOVERY_WASM_HASH =
   "abaaa985f915c480dc7e1f5e13609c04f55f022371f74f988c9c28d6646bf2b9";
 export const STARK_HIDDEN_PIN_CONTRACT =
-  "CABNVYSURDGENYXGCTCW5VUPYI67LHHJNXF3FNCEBXMC3ZVIZC5QJO26";
+  "CBZNGOSBY4HWAPTZ37W62ZRLTSHQIPE6ZKQAC5E7ZPLCVHVIV3IKBDDK";
 export const STARK_HIDDEN_RECORDED_ACCOUNT =
-  "GB6AWADHOGNVWOI3JFDDVASFUUKMUT4TI5OAKP7MCZZG7GJBYCOUODNQ";
+  "GBZXMDZ62BAHRH5RY3ZNOKXMIQRYVO5SU5XK6FDJNI2XM4FOYGGZ3VNP";
 export const STARK_HIDDEN_REBIND_ACCOUNT =
-  "GAORTQWA4DCBFAGCKEPFHHQDHST5SX43FEOFYI4PHM67DCXFP4VJ24J5";
+  "GBVLTRE3G3B6MSGDT5BYJMUMZQWIM2XK5XTZFCMGFHHWFG3JIDN5DPQY";
 
 // Example voting app (contracts/example-vote), reading RECOVERY_PIN_CONTRACT, and its two disposable members:
 // A was pinned before the cutoff ledger, B after it.
@@ -89,7 +107,7 @@ export const EXAMPLE_VOTE_MEMBER_B =
 const SECONDS_PER_LEDGER = 5;
 const FALLBACK_EXTEND_TO = 120_000;
 const SAFETY_MARGIN_LEDGERS = 100;
-// Default absolute target ledger for the STARK and example app entries 12-44 (past 31 January 2027).
+// Default absolute target ledger for the STARK and example app entries 12-56 (past 31 January 2027).
 export const DEFAULT_STARK_TARGET_LEDGER = 7_083_268;
 // Stellar transaction fee is a u32 (max 4,294,967,295 stroops = ~429.5 XLM).
 // Keep a generous safety headroom so a single ExtendFootprintTTL tx never overflows u32.
@@ -118,6 +136,16 @@ export function buildTtlLedgerKeys() {
   const exampleVoteScAddr = Address.fromString(EXAMPLE_VOTE_CONTRACT).toScAddress();
   const exampleMemberBytes = Buffer.from(StrKey.decodeEd25519PublicKey(EXAMPLE_VOTE_MEMBER_A));
   const exampleLateMemberBytes = Buffer.from(StrKey.decodeEd25519PublicKey(EXAMPLE_VOTE_MEMBER_B));
+  const earlierHiddenTableScAddr = Address.fromString(STARK_HIDDEN_EARLIER_TABLE_CONTRACT).toScAddress();
+  const earlierHiddenVerifierScAddr = Address.fromString(STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT).toScAddress();
+  const earlierHiddenRecoveryScAddr = Address.fromString(STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT).toScAddress();
+  const earlierHiddenPinScAddr = Address.fromString(STARK_HIDDEN_EARLIER_PIN_CONTRACT).toScAddress();
+  const earlierHiddenRecordedPubkeyBytes = Buffer.from(
+    StrKey.decodeEd25519PublicKey(STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT)
+  );
+  const earlierHiddenRebindPubkeyBytes = Buffer.from(
+    StrKey.decodeEd25519PublicKey(STARK_HIDDEN_EARLIER_REBIND_ACCOUNT)
+  );
   const hiddenTableScAddr = Address.fromString(STARK_HIDDEN_TABLE_CONTRACT).toScAddress();
   const hiddenVerifierScAddr = Address.fromString(STARK_HIDDEN_VERIFIER_CONTRACT).toScAddress();
   const hiddenRecoveryScAddr = Address.fromString(STARK_HIDDEN_RECOVERY_CONTRACT).toScAddress();
@@ -505,6 +533,161 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
+      name: "Earlier v0002 STARK Table instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenTableScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Table WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_HIDDEN_EARLIER_TABLE_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Verifier instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenVerifierScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Verifier WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_HIDDEN_EARLIER_VERIFIER_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Recovery instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenRecoveryScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Hidden STARK Recovery WASM code",
+      stark: true,
+      key: xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({
+          hash: Buffer.from(STARK_HIDDEN_RECOVERY_WASM_HASH, "hex"),
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Pin instance",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenPinScAddr,
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Binding (GB6AWADH...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Binding"),
+            xdr.ScVal.scvBytes(earlierHiddenRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Nonce (GB6AWADH...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(earlierHiddenRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Pin record (GB6AWADH...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenPinScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Pin"),
+            xdr.ScVal.scvBytes(earlierHiddenRecordedPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Binding (GAORTQWA...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Binding"),
+            xdr.ScVal.scvBytes(earlierHiddenRebindPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Nonce (GAORTQWA...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenRecoveryScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Nonce"),
+            xdr.ScVal.scvBytes(earlierHiddenRebindPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
+      name: "Earlier v0002 STARK Pin record (GAORTQWA...)",
+      stark: true,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: earlierHiddenPinScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("Pin"),
+            xdr.ScVal.scvBytes(earlierHiddenRebindPubkeyBytes),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        })
+      ),
+    },
+    {
       name: "Hidden STARK Table instance",
       stark: true,
       key: xdr.LedgerKey.contractData(
@@ -556,15 +739,6 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "Hidden STARK Recovery WASM code",
-      stark: true,
-      key: xdr.LedgerKey.contractCode(
-        new xdr.LedgerKeyContractCode({
-          hash: Buffer.from(STARK_HIDDEN_RECOVERY_WASM_HASH, "hex"),
-        })
-      ),
-    },
-    {
       name: "Hidden STARK Pin instance",
       stark: true,
       key: xdr.LedgerKey.contractData(
@@ -576,7 +750,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "Hidden STARK Binding (GB6AWADH...)",
+      name: "Hidden STARK Binding (GBZXMDZ6...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -590,7 +764,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "Hidden STARK Nonce (GB6AWADH...)",
+      name: "Hidden STARK Nonce (GBZXMDZ6...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -604,7 +778,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "Hidden STARK Pin record (GB6AWADH...)",
+      name: "Hidden STARK Pin record (GBZXMDZ6...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -618,7 +792,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "Hidden STARK Binding (GAORTQWA...)",
+      name: "Hidden STARK Binding (GBVLTRE3...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -632,7 +806,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "Hidden STARK Nonce (GAORTQWA...)",
+      name: "Hidden STARK Nonce (GBVLTRE3...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -646,7 +820,7 @@ export function buildTtlLedgerKeys() {
       ),
     },
     {
-      name: "Hidden STARK Pin record (GAORTQWA...)",
+      name: "Hidden STARK Pin record (GBVLTRE3...)",
       stark: true,
       key: xdr.LedgerKey.contractData(
         new xdr.LedgerKeyContractData({
@@ -890,12 +1064,12 @@ function printUsage() {
       "  --source <alias>             Stellar CLI Testnet identity alias to pay fees.",
       "  --entries 1,2,...            Comma-separated 1-based entry indices to process.",
       "  --extend-to <ledgers>        Relative ledger TTL for core entries 1-11 (default: maxEntryTtl - 100).",
-      `  --stark-extend-to <ledger>   Absolute target ledger for entries 12-44 (default: ${DEFAULT_STARK_TARGET_LEDGER},`,
+      `  --stark-extend-to <ledger>   Absolute target ledger for entries 12-56 (default: ${DEFAULT_STARK_TARGET_LEDGER},`,
       "                               ~31 January 2027). Entries already at or above this ledger are skipped",
       "                               with 0 fee; entries below it are extended in separate transaction(s) with",
       "                               relative extendTo = targetLedger - latestLedger.",
       "",
-      "Extends TTL for all 44 Dormouse Testnet Soroban entries (automatically splitting",
+      "Extends TTL for all 56 Dormouse Testnet Soroban entries (automatically splitting",
       "into multiple ExtendFootprintTTL transactions if a single batch exceeds the u32 safety budget):",
       "   1. Verifier instance           (CAE74...CFRM)",
       "   2. Verifier WASM code          (c9066...c5a8)",
@@ -928,19 +1102,31 @@ function printUsage() {
       "  29. Example Nonce               (GDLU4NKN..., Registry v2)",
       "  30. Example Pin record          (GDLU4NKN..., Recovery Pin)",
       "  31. Example Late pin record     (GAG3C6CD..., Recovery Pin)",
-      "  32. Hidden STARK Table instance (CAYYL...NIQN)",
-      "  33. Hidden STARK Table WASM     (e0c45...1bec)",
-      "  34. Hidden STARK Verifier inst. (CC7ZV...P2BV)",
-      "  35. Hidden STARK Verifier WASM  (415ec...1f9)",
-      "  36. Hidden STARK Recovery inst. (CDXCO...PNFP)",
+      "  32. Earlier v0002 Table inst.   (CAYYL...NIQN)",
+      "  33. Earlier v0002 Table WASM    (e0c45...1bec)",
+      "  34. Earlier v0002 Verifier inst.(CC7ZV...P2BV)",
+      "  35. Earlier v0002 Verifier WASM (415ec...1f9)",
+      "  36. Earlier v0002 Recovery inst.(CDXCO...PNFP)",
       "  37. Hidden STARK Recovery WASM  (abaaa...b2b9)",
-      "  38. Hidden STARK Pin instance   (CABNV...JO26)",
-      "  39. Hidden STARK Binding        (GB6AWADH...)",
-      "  40. Hidden STARK Nonce          (GB6AWADH...)",
-      "  41. Hidden STARK Pin record     (GB6AWADH...)",
-      "  42. Hidden STARK Binding        (GAORTQWA...)",
-      "  43. Hidden STARK Nonce          (GAORTQWA...)",
-      "  44. Hidden STARK Pin record     (GAORTQWA...)",
+      "  38. Earlier v0002 Pin instance  (CABNV...JO26)",
+      "  39. Earlier v0002 Binding       (GB6AWADH...)",
+      "  40. Earlier v0002 Nonce         (GB6AWADH...)",
+      "  41. Earlier v0002 Pin record    (GB6AWADH...)",
+      "  42. Earlier v0002 Binding       (GAORTQWA...)",
+      "  43. Earlier v0002 Nonce         (GAORTQWA...)",
+      "  44. Earlier v0002 Pin record    (GAORTQWA...)",
+      "  45. Hidden STARK Table instance (CBQ3Z...D263)",
+      "  46. Hidden STARK Table WASM     (c2267...544c)",
+      "  47. Hidden STARK Verifier inst. (CBDFF...WD2O)",
+      "  48. Hidden STARK Verifier WASM  (aaf86...db26)",
+      "  49. Hidden STARK Recovery inst. (CBQTJ...6SHU)",
+      "  50. Hidden STARK Pin instance   (CBZNG...BDDK)",
+      "  51. Hidden STARK Binding        (GBZXMDZ6...)",
+      "  52. Hidden STARK Nonce          (GBZXMDZ6...)",
+      "  53. Hidden STARK Pin record     (GBZXMDZ6...)",
+      "  54. Hidden STARK Binding        (GBVLTRE3...)",
+      "  55. Hidden STARK Nonce          (GBVLTRE3...)",
+      "  56. Hidden STARK Pin record     (GBVLTRE3...)",
     ].join("\n")
   );
 }
@@ -1159,7 +1345,7 @@ async function main() {
     ).toFixed(2)} days)`
   );
   console.log(
-    `STARK and example app (12-44) target ledger=${starkExtendToLedger} (default ${DEFAULT_STARK_TARGET_LEDGER}, ~2027-01-31) -> relative extendTo=${starkRelativeExtendTo} ledgers (~${(
+    `STARK and example app (12-56) target ledger=${starkExtendToLedger} (default ${DEFAULT_STARK_TARGET_LEDGER}, ~2027-01-31) -> relative extendTo=${starkRelativeExtendTo} ledgers (~${(
       (starkRelativeExtendTo * SECONDS_PER_LEDGER) /
       86_400
     ).toFixed(2)} days from latest ledger ${before.latestLedger})`

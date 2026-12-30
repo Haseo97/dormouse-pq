@@ -8,7 +8,7 @@
     "extend-ttl": "node extend-ttl.mjs",
     "ttl:check": "node extend-ttl.mjs --check",
     "verify": "node verify-claims.mjs",
-    "compare": "node compare-scalar-exposure.mjs 974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec"
+    "compare": "node compare-scalar-exposure.mjs cf8f979232cee2c174760ec299e65ead69b5db7558db8f44ac2a3f20717f451e c1da86ba8992f7c948c25eee4f866532030d0a4284a47c1197620c57e130c16e"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.5.0"

@@ -16,8 +16,10 @@ use stark_hidden_air::constraints::{
 use stark_hidden_air::params::{
     CIRCUIT_CONSTANTS_DIGEST, COL_DC, DEFAULT_FOLD_STEP, DEFAULT_LOG_BLOWUP,
     DEFAULT_LOG_LAST_LAYER_DEGREE_BOUND, DEFAULT_MIN_LIFTING_LOG_SIZE, DEFAULT_N_QUERIES,
-    DEFAULT_POW_BITS, DOMAIN_TAG_V2, LOG_N_ROWS, N_PUBLIC_COLS, N_TRACE_COLS, trace_mask_len,
+    DEFAULT_POW_BITS, DOMAIN_TAG_V2, LOG_N_ROWS, N_PUB_TABLE_HALF, N_PUBLIC_COLS, N_TRACE_COLS,
+    PUB_TA_BASE, PUB_TB_BASE, trace_mask_len,
 };
+use stark_hidden_air::qm31_fast::{self, Q};
 use stwo::core::ColumnVec;
 use stwo::core::air::Component;
 use stwo::core::air::accumulation::PointEvaluationAccumulator;
@@ -129,6 +131,33 @@ impl AirField for SfAir {
     fn mul_m31(self, c: u32) -> Self {
         Self(self.0 * BaseField::from_u32_unchecked(c))
     }
+    fn fold_conv51(p: &[Self; 51], q: &[Self; 51]) -> [Self; 51] {
+        let out = qm31_fast::fold_conv51(&p.map(to_q), &q.map(to_q));
+        out.map(from_q)
+    }
+    fn table_select_sums<V: TraceView<Self>>(
+        view: &V,
+        pos: &[Self; 8],
+        neg: &[Self; 8],
+    ) -> ([Self; 51], [Self; 51]) {
+        let half = |base: usize| -> Vec<Q> {
+            (0..N_PUB_TABLE_HALF).map(|i| to_q(view.pub_col(base + i))).collect()
+        };
+        let (ta, tb) = (half(PUB_TA_BASE), half(PUB_TB_BASE));
+        let (sel_t, sel_xy) =
+            qm31_fast::table_select_sums(&pos.map(to_q), &neg.map(to_q), &ta, &tb);
+        (sel_t.map(from_q), sel_xy.map(from_q))
+    }
+}
+
+#[inline(always)]
+fn to_q(v: SfAir) -> Q {
+    v.0.to_m31_array().map(|x| x.0)
+}
+
+#[inline(always)]
+fn from_q(v: Q) -> SfAir {
+    SfAir(SecureField::from_m31_array(v.map(BaseField::from_u32_unchecked)))
 }
 
 struct OodsTraceView<'a> {
@@ -176,44 +205,65 @@ impl TraceView<SfAir> for OodsTraceView<'_> {
     }
 }
 
-/// Grouped-selector accumulator sink using `PointEvaluationAccumulator::accumulate_scaled`
-/// so consecutive constraints sharing a selector pay only ONE `denom_inv * sel` QM31 multiply.
-struct GroupedOodsSink<'a> {
-    acc: &'a mut PointEvaluationAccumulator,
-    denom_inv: SecureField,
-    cur_sel: Option<SecureField>,
-    buf: Vec<SecureField>,
+/// Horner accumulator over all constraints, `acc = sum_i alpha^(N-1-i) * sel_i * v_i`.
+/// Consecutive constraints that share a selector pay only one selector product.
+/// The common factor `denom_inv` is applied once at the end, by the caller.
+struct GroupedOodsSink {
+    alpha: SecureField,
+    acc: SecureField,
+    cur_sel: SecureField,
+    group: SecureField,
+    n: u32,
 }
 
-impl<'a> GroupedOodsSink<'a> {
-    fn new(acc: &'a mut PointEvaluationAccumulator, denom_inv: SecureField) -> Self {
-        Self { acc, denom_inv, cur_sel: None, buf: Vec::with_capacity(256) }
+impl GroupedOodsSink {
+    fn new(alpha: SecureField) -> Self {
+        let zero = SecureField::zero();
+        Self { alpha, acc: zero, cur_sel: zero, group: zero, n: 0 }
     }
 
-    #[inline]
     fn flush(&mut self) {
-        if let Some(sel) = self.cur_sel.take() {
-            if !self.buf.is_empty() {
-                self.acc.accumulate_scaled(self.denom_inv * sel, self.buf.drain(..));
+        if self.n == 0 {
+            return;
+        }
+        let mut pow = self.alpha;
+        if self.n > 1 {
+            // alpha^n by squaring, from the second-highest bit of n down
+            let mut bit = 1u32 << (31 - self.n.leading_zeros());
+            while bit > 1 {
+                bit >>= 1;
+                pow = pow * pow;
+                if self.n & bit != 0 {
+                    pow = pow * self.alpha;
+                }
             }
         }
+        self.acc = self.acc * pow + self.cur_sel * self.group;
+        self.n = 0;
+    }
+
+    fn finish(mut self) -> SecureField {
+        self.flush();
+        self.acc
     }
 }
 
-impl ConstraintSink<SfAir> for GroupedOodsSink<'_> {
-    #[inline]
+impl ConstraintSink<SfAir> for GroupedOodsSink {
     fn add(&mut self, val: SfAir) {
         self.flush();
-        self.acc.accumulate(self.denom_inv * val.0);
+        self.acc = self.acc * self.alpha + val.0;
     }
 
-    #[inline]
     fn add_gated(&mut self, sel: SfAir, inner: SfAir) {
-        if self.cur_sel != Some(sel.0) {
+        if self.n != 0 && self.cur_sel == sel.0 {
+            self.group = self.group * self.alpha + inner.0;
+            self.n += 1;
+        } else {
             self.flush();
-            self.cur_sel = Some(sel.0);
+            self.cur_sel = sel.0;
+            self.group = inner.0;
+            self.n = 1;
         }
-        self.buf.push(inner.0);
     }
 }
 
@@ -323,8 +373,14 @@ impl Component for HiddenVerifierComponent<'_> {
         let denom_inv =
             coset_vanishing(CanonicCoset::new(max_log_degree_bound).coset, point).inverse();
         let view = OodsTraceView { trace_mask: &mask[1], pub_vals: &pub_vals };
-        let mut sink = GroupedOodsSink::new(evaluation_accumulator, denom_inv);
+        // This verifier has exactly one component, so the accumulator is still empty here.
+        assert!(evaluation_accumulator.clone().finalize().is_zero());
+        // Read alpha through the public API: ((0 * alpha + 1) * alpha + 0) = alpha.
+        let mut probe = evaluation_accumulator.clone();
+        probe.accumulate(SecureField::from(BaseField::from_u32_unchecked(1)));
+        probe.accumulate(SecureField::zero());
+        let mut sink = GroupedOodsSink::new(probe.finalize());
         evaluate_all_constraints(&view, &self.pk, &ConstraintMask::ALL, &mut sink);
-        sink.flush();
+        evaluation_accumulator.accumulate(denom_inv * sink.finish());
     }
 }

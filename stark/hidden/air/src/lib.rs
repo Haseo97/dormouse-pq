@@ -4,6 +4,7 @@ extern crate alloc;
 pub mod bounds;
 pub mod constraints;
 pub mod params;
+pub mod qm31_fast;
 pub mod sha512_consts;
 pub mod table_data;
 

@@ -4,7 +4,7 @@
  *
  * Compares two Testnet `register_recovery` transactions for the same disposable account:
  *   - OLD: earlier STARK contract (`CCVH7R24…XPUI`), which takes `scalar` on-chain
- *   - NEW: scalar-hiding STARK contract (`CDXCOYVI…PNFP`), which takes no `scalar` argument
+ *   - NEW: scalar-hiding STARK contract (`CBQTJG5C…6SHU`), which takes no `scalar` argument
  *
  * Verifies transaction hashes against the Testnet network passphrase, proves that argument 2
  * of the old transaction is the clamped Ed25519 private scalar (`scalar * B == ed25519_pubkey`),
@@ -31,7 +31,7 @@ export const DEFAULT_RPC_URL = "https://soroban-testnet.stellar.org";
 export const OLD_STARK_RECOVERY_CONTRACT =
   "CCVH7R24JTXYPOYLXK6ZYJ2IPECX53D2LJ3RX3STW7HW7SB5NGPAXPUI";
 export const NEW_HIDDEN_RECOVERY_CONTRACT =
-  "CDXCOYVIDJQ3NG32XINMOGKZHR2ORFYCGBATFBXLCHVDJRYTV34TPNFP";
+  "CBQTJG5C2FFWKR32GED4TNCKD342VUTNIG5UGS67JKJBAZVC56R46SHU";
 
 // --- RFC 8032 Ed25519 field & twisted Edwards curve arithmetic (BigInt) ---
 const Q = (1n << 255n) - 19n;

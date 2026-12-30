@@ -186,7 +186,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     id: "wrong_registry",
     title: "Wrong Registry (Cross-Contract Replay)",
     description:
-      "Alters the journal's registry_id hash so it does not match StarkRecoveryContract.",
+      "Alters the journal's registry_id hash so it does not match StarkHiddenRecoveryContract.",
     expectedCode: "Error(Contract, #12) · REGISTRY_MISMATCH",
     expected: "REGISTRY_MISMATCH",
   },
@@ -194,7 +194,7 @@ const STARK_ATTACK_SPECS: StarkAttackSpec[] = [
     id: "tampered_proof",
     title: "Tampered S-two STARK Proof (1 Byte Flipped)",
     description:
-      "Passes journal pre-checks and CAP-87 ML-DSA verification, then fails inside StarkVerifierContract.",
+      "Passes journal pre-checks and CAP-87 ML-DSA verification, then fails inside StarkHiddenVerifierContract.",
     expectedCode: "Error(Contract, #2) · INVALID_ZK_PROOF",
     expected: "INVALID_ZK_PROOF",
   },

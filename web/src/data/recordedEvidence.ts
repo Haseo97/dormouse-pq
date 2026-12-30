@@ -13,39 +13,39 @@ export const PINNED_IMAGE_ID =
   "2dc0126959500583087d378508d7d4f7d2340b3ddb1b2c3422f2874052b186d8";
 
 export const STARK_TABLE_CONTRACT =
-  "CAYYLAL6NEO2FBYJSOD3G5KJS74MNBHHHE4N4GSQLSONZYFJ6U3ZNIQN";
+  "CBQ3Z4PPYK2HLQREVSWGHPNRI6GMURMXVY23EUT2NUWUMXSNW5ISD263";
 export const STARK_VERIFIER_CONTRACT =
-  "CC7ZV4OAZNH623VN3OVXZBKSX4YILSYUTHOQIQEDOTRAGOUTON7ZP2BV";
+  "CBDFFO64NIK77M6Z43LCX32ZE42FCQAIBZZ5465IR7HA555AKJRSWD2O";
 export const STARK_RECOVERY_CONTRACT =
-  "CDXCOYVIDJQ3NG32XINMOGKZHR2ORFYCGBATFBXLCHVDJRYTV34TPNFP";
+  "CBQTJG5C2FFWKR32GED4TNCKD342VUTNIG5UGS67JKJBAZVC56R46SHU";
 /** RecoveryPinContract instance (same WASM as RECOVERY_PIN_CONTRACT) reading STARK_RECOVERY_CONTRACT. */
 export const STARK_RECOVERY_PIN_CONTRACT =
-  "CABNVYSURDGENYXGCTCW5VUPYI67LHHJNXF3FNCEBXMC3ZVIZC5QJO26";
+  "CBZNGOSBY4HWAPTZ37W62ZRLTSHQIPE6ZKQAC5E7ZPLCVHVIV3IKBDDK";
 export const STARK_PROOF_SYSTEM = "s2-stark-hidden-b8_q21_p20_f3_l4-v2";
-/** Earlier scalar-revealing STARK transaction for the same comparison account (GB6AWADH...ODNQ). */
+/** Earlier scalar-revealing STARK transaction for the same comparison account (GBZXMDZ6...3VNP). */
 export const STARK_EARLIER_COMPARISON_TX =
-  "974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf";
+  "cf8f979232cee2c174760ec299e65ead69b5db7558db8f44ac2a3f20717f451e";
 
 export const STARK_RECORDED_TX = {
   label: "register_recovery (S-two STARK)",
   badge: "RECORDED · SUCCESS",
-  account: "GB6AWADHOGNVWOI3JFDDVASFUUKMUT4TI5OAKP7MCZZG7GJBYCOUODNQ",
-  ed25519PubkeyHex: "7c0b0067719b5b391b49463a8245a514ca4f93475c053fec16726f9921c09d47",
-  txHash: "f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec",
-  ledger: 6519110,
-  cpuInsns: "289,143,776 (72.3% of 400M)",
-  txSizeBytes: "111,300 B (84.3% of 132,096 B)",
-  feeCharged: "689,004 stroops (0.0689004 XLM)",
-  proofSizeBytes: "106,549 B",
-  provingTime: "5.895 s (~1.28 GiB peak RAM)",
+  account: "GBZXMDZ62BAHRH5RY3ZNOKXMIQRYVO5SU5XK6FDJNI2XM4FOYGGZ3VNP",
+  ed25519PubkeyHex: "73760f3ed040789fb1c6f2d72aec44238abbb2a76eaf14696a357670aec18d9d",
+  txHash: "c1da86ba8992f7c948c25eee4f866532030d0a4284a47c1197620c57e130c16e",
+  ledger: 6521328,
+  cpuInsns: "243,168,614 (60.8% of 400M)",
+  txSizeBytes: "110,148 B (83.4% of 132,096 B)",
+  feeCharged: "674,361 stroops (0.0674361 XLM)",
+  proofSizeBytes: "105,397 B",
+  provingTime: "6.837 s (~1.28 GiB peak RAM)",
   note: "Verified on-chain by StarkHiddenVerifierContract + StarkHiddenTableContract (S-two circle FRI over M31 with Keccak-256 Merkle & Fiat-Shamir, no BN254 pairing, no scalar argument) + CAP-87 ML-DSA-44 challenge; nonce 0 -> 1.",
 };
 
 /** Live re-bind demo on one disposable account: owner key pinned at nonce 0, then replaced at nonce 1. */
 export const STARK_REBIND_DEMO = {
-  account: "GAORTQWA4DCBFAGCKEPFHHQDHST5SX43FEOFYI4PHM67DCXFP4VJ24J5",
-  ed25519PubkeyHex: "1d19c2c0e0c41280c2511e539e033ca7d95f9b291c5c238f3b3df18ae57f2a9d",
-  rebindTxHash: "620be75dbb73ad5b1cbc24eb2dba88bab6040219b95e7e01720116ae6de836b0",
+  account: "GBVLTRE3G3B6MSGDT5BYJMUMZQWIM2XK5XTZFCMGFHHWFG3JIDN5DPQY",
+  ed25519PubkeyHex: "6ab9c49b36c3e648c39f4384b28ccc2c866aeaede792898629cf629b6940dbd1",
+  rebindTxHash: "846d9d497bbcbc18f0fd5669622815060448d19c39df4cb30eab56b3ee3e5d5f",
   note: "Re-bind demo (one disposable account, both sides played by us): a second proof from the same seed replaced the key in the registry, and the pin refuses the new key.",
 };
 

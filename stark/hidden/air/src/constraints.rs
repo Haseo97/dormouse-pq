@@ -21,6 +21,46 @@ pub trait AirField:
     fn one() -> Self;
     fn from_u32(v: u32) -> Self;
     fn mul_m31(self, c: u32) -> Self;
+
+    /// Folded mod (2^255 - 19) convolution
+    /// `S_k = sum_{i+j=k} P_i Q_j + 19 * sum_{i+j=k+51} P_i Q_j` for all `k in 0..51`.
+    /// An override must return exactly the same field elements.
+    #[inline(never)]
+    fn fold_conv51(p: &[Self; 51], q: &[Self; 51]) -> [Self; 51] {
+        core::array::from_fn(|k| {
+            let mut lo_sum = Self::zero();
+            for i in 0..=k {
+                lo_sum = lo_sum + p[i] * q[k - i];
+            }
+            let mut hi_sum = Self::zero();
+            for i in (k + 1)..51 {
+                hi_sum = hi_sum + p[i] * q[k + 51 - i];
+            }
+            lo_sum + hi_sum.mul_m31(19)
+        })
+    }
+
+    /// For every limb `l`: `sum_j (pos_j - neg_j) * T_a[j][l]` and
+    /// `sum_j (pos_j * T_a[j][l] + neg_j * T_b[j][l])`.
+    /// An override must return exactly the same field elements.
+    #[inline(never)]
+    fn table_select_sums<V: TraceView<Self>>(
+        view: &V,
+        pos: &[Self; 8],
+        neg: &[Self; 8],
+    ) -> ([Self; 51], [Self; 51]) {
+        let mut sel_t = [Self::zero(); 51];
+        let mut sel_xy = [Self::zero(); 51];
+        for l in 0..51 {
+            for j in 0..8 {
+                let ta = view.pub_col(PUB_TA_BASE + j * 51 + l);
+                let tb = view.pub_col(PUB_TB_BASE + j * 51 + l);
+                sel_t[l] = sel_t[l] + (pos[j] - neg[j]) * ta;
+                sel_xy[l] = sel_xy[l] + pos[j] * ta + neg[j] * tb;
+            }
+        }
+        (sel_t, sel_xy)
+    }
 }
 
 /// Sink receiving evaluated constraints in a fixed canonical order.
@@ -186,27 +226,27 @@ pub trait TraceView<F: AirField> {
 
 #[inline(always)]
 fn xor3<F: AirField>(x: F, y: F, z: F) -> F {
-    let xy = x * y;
-    let yz = y * z;
-    let xz = x * z;
-    let xyz = xy * z;
-    (x + y + z) - (xy + yz + xz).mul_m31(2) + xyz.mul_m31(4)
+    // Same polynomial as x + y + z - 2(xy + yz + xz) + 4xyz, with two products.
+    xor2(xor2(x, y), z)
 }
 
 #[inline(always)]
 fn xor2<F: AirField>(x: F, y: F) -> F {
-    (x + y) - (x * y).mul_m31(2)
+    let xy = x * y;
+    (x + y) - (xy + xy)
 }
 
 #[inline(always)]
 fn ch_bit<F: AirField>(e: F, f: F, g: F) -> F {
-    e * f + (F::one() - e) * g
+    // Same polynomial as e*f + (1 - e)*g.
+    g + e * (f - g)
 }
 
 #[inline(always)]
 fn maj_bit<F: AirField>(a: F, b: F, c: F) -> F {
+    // Same polynomial as ab + ac + bc - 2abc.
     let ab = a * b;
-    ab + a * c + b * c - (ab * c).mul_m31(2)
+    ab + c * (a + b - (ab + ab))
 }
 
 #[inline(always)]
@@ -242,14 +282,13 @@ fn pack_triplet<F: AirField>(l0: F, l1: F, l2: F) -> F {
     l0 + l1.mul_m31(32) + l2.mul_m31(1024)
 }
 
-/// Folded mod (2^255 - 19) convolution `S_k = sum_{i+j=k} P_i Q_j + 19 * sum_{i+j=k+51} P_i Q_j`
-/// for `k in k_start..k_end`.
+/// Carry equations of one half (`lo`: triplets 0..9, `hi`: triplets 9..17) of a field
+/// multiplication. `s_vals` is `F::fold_conv51(P, Q)`.
 #[inline(never)]
 fn eval_mul_half<F: AirField, S: ConstraintSink<F>>(
     sink: &mut S,
     sel: F,
-    p: &[F; 51],
-    q: &[F; 51],
+    s_vals: &[F; 51],
     r_target: &[F; 51],
     carries: &[F],
     c_in: F,
@@ -259,20 +298,7 @@ fn eval_mul_half<F: AirField, S: ConstraintSink<F>>(
     let m_base = if is_lo { 0 } else { 9 };
     for idx in 0..n_triplets {
         let m = m_base + idx;
-        let mut s_vals = [F::zero(); 3];
-        for off in 0..3 {
-            let k = 3 * m + off;
-            let mut lo_sum = F::zero();
-            for i in 0..=k {
-                lo_sum = lo_sum + p[i] * q[k - i];
-            }
-            let mut hi_sum = F::zero();
-            for i in (k + 1)..51 {
-                hi_sum = hi_sum + p[i] * q[k + 51 - i];
-            }
-            s_vals[off] = lo_sum + hi_sum.mul_m31(19);
-        }
-        let t_m = pack_triplet(s_vals[0], s_vals[1], s_vals[2]);
+        let t_m = pack_triplet(s_vals[3 * m], s_vals[3 * m + 1], s_vals[3 * m + 2]);
         let r_m = pack_triplet(r_target[3 * m], r_target[3 * m + 1], r_target[3 * m + 2]);
         let cin_term = if m == 0 {
             c_in.mul_m31(19)
@@ -673,20 +699,11 @@ pub fn evaluate_all_constraints<F: AirField, V: TraceView<F>, S: ConstraintSink<
     // =========================================================================
     if mask.table_select {
         let ph24 = ph[2] + ph[4];
+        let (sel_t, mut sel_xy) = F::table_select_sums(view, &pos, &neg);
+        sel_xy[0] = sel_xy[0] + (one - any_nz);
         for l in 0..51 {
-            let mut sel_t = F::zero();
-            let mut sel_xy = F::zero();
-            for j in 0..8 {
-                let ta = view.pub_col(PUB_TA_BASE + j * 51 + l);
-                let tb = view.pub_col(PUB_TB_BASE + j * 51 + l);
-                sel_t = sel_t + (pos[j] - neg[j]) * ta;
-                sel_xy = sel_xy + pos[j] * ta + neg[j] * tb;
-            }
-            if l == 0 {
-                sel_xy = sel_xy + (one - any_nz);
-            }
-            sink.add_gated(ph[0], view.cur(COL_REG_U + l) - sel_t);
-            sink.add_gated(ph24, view.cur(COL_REG_U + l) - sel_xy);
+            sink.add_gated(ph[0], view.cur(COL_REG_U + l) - sel_t[l]);
+            sink.add_gated(ph24, view.cur(COL_REG_U + l) - sel_xy[l]);
         }
     }
 
@@ -782,28 +799,34 @@ pub fn evaluate_all_constraints<F: AirField, V: TraceView<F>, S: ConstraintSink<
         let y_plus_v: [F; 51] = core::array::from_fn(|l| ry[l] + rv[l]);
 
         // mul 1 (ph 0, 1): t * U == V
-        eval_mul_half(sink, ph[0], &rt, &ru, &rv, &carries_lo, c_wrap, true);
-        eval_mul_half(sink, ph[1], &rt, &ru, &rv, &carries_hi, c_link_prev, false);
+        let s_vals = F::fold_conv51(&rt, &ru);
+        eval_mul_half(sink, ph[0], &s_vals, &rv, &carries_lo, c_wrap, true);
+        eval_mul_half(sink, ph[1], &s_vals, &rv, &carries_hi, c_link_prev, false);
 
         // mul 2 (ph 2, 3): (y - x) * U == V
-        eval_mul_half(sink, ph[2], &y_minus_x, &ru, &rv, &carries_lo, c_wrap, true);
-        eval_mul_half(sink, ph[3], &y_minus_x, &ru, &rv, &carries_hi, c_link_prev, false);
+        let s_vals = F::fold_conv51(&y_minus_x, &ru);
+        eval_mul_half(sink, ph[2], &s_vals, &rv, &carries_lo, c_wrap, true);
+        eval_mul_half(sink, ph[3], &s_vals, &rv, &carries_hi, c_link_prev, false);
 
         // mul 3 (ph 4, 5): x (= x_old + y_old) * U == y
-        eval_mul_half(sink, ph[4], &rx, &ru, &ry, &carries_lo, c_wrap, true);
-        eval_mul_half(sink, ph[5], &rx, &ru, &ry, &carries_hi, c_link_prev, false);
+        let s_vals = F::fold_conv51(&rx, &ru);
+        eval_mul_half(sink, ph[4], &s_vals, &ry, &carries_lo, c_wrap, true);
+        eval_mul_half(sink, ph[5], &s_vals, &ry, &carries_hi, c_link_prev, false);
 
         // mul 4 (ph 6, 7): x (= x_new) * (2 + t) == y - V
-        eval_mul_half(sink, ph[6], &rx, &two_plus_t, &y_minus_v, &carries_lo, c_wrap, true);
-        eval_mul_half(sink, ph[7], &rx, &two_plus_t, &y_minus_v, &carries_hi, c_link_prev, false);
+        let s_vals = F::fold_conv51(&rx, &two_plus_t);
+        eval_mul_half(sink, ph[6], &s_vals, &y_minus_v, &carries_lo, c_wrap, true);
+        eval_mul_half(sink, ph[7], &s_vals, &y_minus_v, &carries_hi, c_link_prev, false);
 
         // mul 5 (ph 8, 9): U (= y_new) * (2 - t) == y + V
-        eval_mul_half(sink, ph[8], &ru, &two_minus_t, &y_plus_v, &carries_lo, c_wrap, true);
-        eval_mul_half(sink, ph[9], &ru, &two_minus_t, &y_plus_v, &carries_hi, c_link_prev, false);
+        let s_vals = F::fold_conv51(&ru, &two_minus_t);
+        eval_mul_half(sink, ph[8], &s_vals, &y_plus_v, &carries_lo, c_wrap, true);
+        eval_mul_half(sink, ph[9], &s_vals, &y_plus_v, &carries_hi, c_link_prev, false);
 
         // mul 6 (ph 10, 11): x * y == t
-        eval_mul_half(sink, ph[10], &rx, &ry, &rt, &carries_lo, c_wrap, true);
-        eval_mul_half(sink, ph[11], &rx, &ry, &rt, &carries_hi, c_link_prev, false);
+        let s_vals = F::fold_conv51(&rx, &ry);
+        eval_mul_half(sink, ph[10], &s_vals, &rt, &carries_lo, c_wrap, true);
+        eval_mul_half(sink, ph[11], &s_vals, &rt, &carries_hi, c_link_prev, false);
     }
 
     // =========================================================================

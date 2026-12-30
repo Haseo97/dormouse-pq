@@ -24,6 +24,14 @@ import {
   RECOVERY_PIN_WASM_HASH,
   REGISTRY_V2_CONTRACT,
   REGISTRY_V2_WASM_HASH,
+  STARK_HIDDEN_EARLIER_PIN_CONTRACT,
+  STARK_HIDDEN_EARLIER_REBIND_ACCOUNT,
+  STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT,
+  STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT,
+  STARK_HIDDEN_EARLIER_TABLE_CONTRACT,
+  STARK_HIDDEN_EARLIER_TABLE_WASM_HASH,
+  STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT,
+  STARK_HIDDEN_EARLIER_VERIFIER_WASM_HASH,
   STARK_HIDDEN_PIN_CONTRACT,
   STARK_HIDDEN_REBIND_ACCOUNT,
   STARK_HIDDEN_RECORDED_ACCOUNT,
@@ -72,27 +80,48 @@ const STARK_PIN_TXS = [
   ["Earlier STARK re-bind demo: second register_recovery tx", "49a9d1d403612bd7e37ebf951faa2a4148d62dca0214cd0be3b3bb0f0b6c2d6b"],
   ["Earlier STARK pin and re-bind TTL extension tx", "4f89cd523c5cd588098b4e08be963dc4fdbe9c2dec36b034db3569922147248b"],
 ];
-const STARK_HIDDEN_REGISTER_RECOVERY_TX =
+const STARK_HIDDEN_EARLIER_REGISTER_RECOVERY_TX =
   "f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec";
-const EXPECTED_STARK_HIDDEN_BOUND_LEDGER = 6519110;
+const EXPECTED_STARK_HIDDEN_EARLIER_BOUND_LEDGER = 6519110;
+const STARK_HIDDEN_EARLIER_TXS = [
+  ["Earlier v0002 STARK table deploy tx", "8697cc5be48dd8ab9b6a9daf5b1908a929b39b38a2a68a5b05fb3ef6870dc867"],
+  ["Earlier v0002 STARK verifier deploy tx", "8d61c4eb2f263082bf3a6e0923f258a4e8e6a0e1c5e9c214502f69d6e255f2b8"],
+  ["Earlier v0002 STARK recovery deploy tx", "af9b336e3c252daf6214188c42cd7e5d0f5ecc2564c649c6b641a0351143571b"],
+  ["Earlier v0002 STARK pin deploy tx", "07fdfc2c76c0a95deae72462797f89f4561029ce292cf0deb4ae3c59c4f71e48"],
+  ["Earlier v0002 STARK deploy TTL extension tx", "45a2b8623ee51c0210241e0f857a7fd5d6f1b23388a9d34023fdeda5da988b7c"],
+  ["Earlier v0002 STARK comparison earlier register_recovery tx", "974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf"],
+  ["Earlier v0002 STARK pin tx (recorded account)", "b783b9e36f29480dc9d58226973a1761c84aa507a31807601e2b685c9cdff9f8"],
+  ["Earlier v0002 STARK recorded binding TTL extension tx", "0af5b85408fdbc1b71761329e4cf44d3152caba014fe4171816c08a94c1a22a9"],
+  ["Earlier v0002 STARK re-bind demo: owner register_recovery tx", "44b3c0f61d10fe14d4b9236375c8ae5cc35e0bb41da7c1d15841ee5c39135686"],
+  ["Earlier v0002 STARK re-bind demo: pin tx", "a598b3889c52d955152a009181ba6503219d4c80337f2d020d7cfc43429cf0cd"],
+  ["Earlier v0002 STARK re-bind demo: second register_recovery tx", "620be75dbb73ad5b1cbc24eb2dba88bab6040219b95e7e01720116ae6de836b0"],
+  ["Earlier v0002 STARK re-bind demo TTL extension tx", "14233577b7ad19feb7935fd6fb1f8fce97df0a44be6a8a9272a53ef0f0c3d320"],
+];
+const STARK_HIDDEN_REGISTER_RECOVERY_TX =
+  "c1da86ba8992f7c948c25eee4f866532030d0a4284a47c1197620c57e130c16e";
+const EXPECTED_STARK_HIDDEN_BOUND_LEDGER = 6521328;
 const STARK_HIDDEN_TXS = [
-  ["STARK table deploy tx", "8697cc5be48dd8ab9b6a9daf5b1908a929b39b38a2a68a5b05fb3ef6870dc867"],
-  ["STARK verifier deploy tx", "8d61c4eb2f263082bf3a6e0923f258a4e8e6a0e1c5e9c214502f69d6e255f2b8"],
-  ["STARK recovery deploy tx", "af9b336e3c252daf6214188c42cd7e5d0f5ecc2564c649c6b641a0351143571b"],
-  ["STARK pin deploy tx", "07fdfc2c76c0a95deae72462797f89f4561029ce292cf0deb4ae3c59c4f71e48"],
-  ["STARK deploy TTL extension tx", "45a2b8623ee51c0210241e0f857a7fd5d6f1b23388a9d34023fdeda5da988b7c"],
-  ["STARK comparison earlier register_recovery tx", "974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf"],
-  ["STARK pin tx (recorded account)", "b783b9e36f29480dc9d58226973a1761c84aa507a31807601e2b685c9cdff9f8"],
-  ["STARK recorded binding TTL extension tx", "0af5b85408fdbc1b71761329e4cf44d3152caba014fe4171816c08a94c1a22a9"],
-  ["STARK re-bind demo: owner register_recovery tx", "44b3c0f61d10fe14d4b9236375c8ae5cc35e0bb41da7c1d15841ee5c39135686"],
-  ["STARK re-bind demo: pin tx", "a598b3889c52d955152a009181ba6503219d4c80337f2d020d7cfc43429cf0cd"],
-  ["STARK re-bind demo: second register_recovery tx", "620be75dbb73ad5b1cbc24eb2dba88bab6040219b95e7e01720116ae6de836b0"],
-  ["STARK re-bind demo TTL extension tx", "14233577b7ad19feb7935fd6fb1f8fce97df0a44be6a8a9272a53ef0f0c3d320"],
+  ["STARK table deploy tx", "f64d75d55a61ad5ff64aad3ec72c3834647336e62f8eb07f04289bc1364d5710"],
+  ["STARK verifier deploy tx", "7ccbb7731314abb375dd445475f240bb45de270b44131f619f3691dd26fac9ad"],
+  ["STARK recovery deploy tx", "4bcee0feba90d0600253aa95d7565d5eca6178d02893c15aaf1d908ccd7f50b8"],
+  ["STARK pin deploy tx", "2538475bff90c0bd90fa037175af0a5fd03e4c2ef59553012009d1ced268dd55"],
+  ["STARK deploy TTL extension tx", "593bf84e49c6a56bdf2cee995b3af2cb135a6c7689ec210dde2184f0d20b24b0"],
+  ["STARK comparison earlier register_recovery tx", "cf8f979232cee2c174760ec299e65ead69b5db7558db8f44ac2a3f20717f451e"],
+  ["STARK pin tx (recorded account)", "f55f30542ad21c8f9af4203711f036db4ff4f2136307b53b40b3c1461f505c22"],
+  ["STARK recorded binding TTL extension tx", "d74ec1cba83d897b180c9fed808adde81cdaef9d7250a5786a8ab0795867387a"],
+  ["STARK re-bind demo: owner register_recovery tx", "02fb5f6220f2894081832a730aa98749c63d9d9e8109ad1e5f1f26016228aba9"],
+  ["STARK re-bind demo: pin tx", "5271bf6f8ae96aaef328539e6a5b5aa4d138005192f3467cf28df95b3b156ca8"],
+  ["STARK re-bind demo: second register_recovery tx", "846d9d497bbcbc18f0fd5669622815060448d19c39df4cb30eab56b3ee3e5d5f"],
+  ["STARK re-bind demo TTL extension tx", "fb293a2b61737b91ae671b70c72a804e62dc132df6dd92d8dcbf43a7e98069c8"],
 ];
 const STARK_MIN_TTL_LEDGER = 7_083_268;
 const EXPECTED_STARK_REGISTRY_ID = crypto
   .createHash("sha256")
   .update(STARK_RECOVERY_CONTRACT, "utf8")
+  .digest("hex");
+const EXPECTED_STARK_HIDDEN_EARLIER_REGISTRY_ID = crypto
+  .createHash("sha256")
+  .update(STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT, "utf8")
   .digest("hex");
 const EXPECTED_STARK_HIDDEN_REGISTRY_ID = crypto
   .createHash("sha256")
@@ -529,6 +558,182 @@ async function main() {
     try {
       const pk = xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(account)));
       const raw = await simulateReadOnly(server, STARK_HIDDEN_PIN_CONTRACT, "status", [pk]);
+      const actual = Array.isArray(raw) ? raw[0] : raw;
+      report(
+        actual === expected ? "PASS" : "FAIL",
+        `${label} (${account.slice(0, 10)}...)`,
+        actual === expected ? actual : `expected ${expected}, got ${actual}`
+      );
+    } catch (err) {
+      report("FAIL", `${label} (${account.slice(0, 10)}...)`, err.message);
+    }
+  }
+
+  // 6b. Earlier v0002 STARK contracts (before CPU optimization), config, live txs, binding, and pin
+  await checkContractAndWasm(
+    server,
+    "Earlier v0002 STARK Table",
+    STARK_HIDDEN_EARLIER_TABLE_CONTRACT,
+    STARK_HIDDEN_EARLIER_TABLE_WASM_HASH
+  );
+  await checkContractAndWasm(
+    server,
+    "Earlier v0002 STARK Verifier",
+    STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT,
+    STARK_HIDDEN_EARLIER_VERIFIER_WASM_HASH
+  );
+  await checkContractAndWasm(
+    server,
+    "Earlier v0002 STARK Recovery",
+    STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT,
+    STARK_HIDDEN_RECOVERY_WASM_HASH
+  );
+  try {
+    const eVerInstKey = xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: Address.fromString(STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT).toScAddress(),
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent,
+      })
+    );
+    const eVerRes = await server.getLedgerEntries(eVerInstKey);
+    const eVerEntry = eVerRes.entries?.[0];
+    if (!eVerEntry) {
+      report("FAIL", "Earlier v0002 STARK Verifier config.table", "verifier instance missing");
+    } else {
+      const cd = xdr.expectUnionVariant(eVerEntry.val, "contractData").contractData;
+      const inst = xdr.expectUnionVariant(cd.val, "scvContractInstance").instance;
+      const storage = inst.storage ?? [];
+      let foundTable = "";
+      for (const pair of storage) {
+        const k = scValToNative(pair.key);
+        if ((Array.isArray(k) && k[0] === "Table") || k === "Table") {
+          foundTable = String(scValToNative(pair.val));
+        }
+      }
+      report(
+        foundTable === STARK_HIDDEN_EARLIER_TABLE_CONTRACT ? "PASS" : "FAIL",
+        "Earlier v0002 STARK Verifier config.table",
+        foundTable === STARK_HIDDEN_EARLIER_TABLE_CONTRACT
+          ? foundTable
+          : `expected ${STARK_HIDDEN_EARLIER_TABLE_CONTRACT}, got ${foundTable || "<missing>"}`
+      );
+    }
+  } catch (err) {
+    report("FAIL", "Earlier v0002 STARK Verifier config.table", err.message);
+  }
+  try {
+    const ecfg = await simulateReadOnly(server, STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT, "get_config");
+    const eVerifier = String(ecfg?.verifier ?? "");
+    const eNetworkId = ecfg?.network_id ? Buffer.from(ecfg.network_id).toString("hex") : "";
+    const eRegistryId = ecfg?.registry_id ? Buffer.from(ecfg.registry_id).toString("hex") : "";
+    report(
+      eVerifier === STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT ? "PASS" : "FAIL",
+      "Earlier v0002 STARK Recovery config.verifier",
+      eVerifier === STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT
+        ? eVerifier
+        : `expected ${STARK_HIDDEN_EARLIER_VERIFIER_CONTRACT}, got ${eVerifier}`
+    );
+    report(
+      eNetworkId === EXPECTED_NETWORK_ID ? "PASS" : "FAIL",
+      "Earlier v0002 STARK Recovery config.network_id",
+      eNetworkId === EXPECTED_NETWORK_ID
+        ? `${eNetworkId} (Testnet)`
+        : `expected ${EXPECTED_NETWORK_ID}, got ${eNetworkId}`
+    );
+    report(
+      eRegistryId === EXPECTED_STARK_HIDDEN_EARLIER_REGISTRY_ID ? "PASS" : "FAIL",
+      "Earlier v0002 STARK Recovery config.registry_id",
+      eRegistryId === EXPECTED_STARK_HIDDEN_EARLIER_REGISTRY_ID
+        ? `${eRegistryId} (SHA-256 of contract ID)`
+        : `expected ${EXPECTED_STARK_HIDDEN_EARLIER_REGISTRY_ID}, got ${eRegistryId}`
+    );
+  } catch (err) {
+    report("FAIL", "Earlier v0002 STARK Recovery get_config", err.message);
+  }
+  await checkTxSuccess(
+    server,
+    "Recorded Earlier v0002 STARK register_recovery tx",
+    STARK_HIDDEN_EARLIER_REGISTER_RECOVERY_TX
+  );
+  try {
+    const eRecPk = xdr.ScVal.scvBytes(
+      Buffer.from(StrKey.decodeEd25519PublicKey(STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT))
+    );
+    const [eBinding, eNonceRaw] = await Promise.all([
+      simulateReadOnly(server, STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT, "get_binding", [eRecPk]),
+      simulateReadOnly(server, STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT, "get_nonce", [eRecPk]),
+    ]);
+    const eNonce = Number(eNonceRaw);
+    if (
+      eBinding &&
+      typeof eBinding === "object" &&
+      Number(eBinding.bound_at_ledger) === EXPECTED_STARK_HIDDEN_EARLIER_BOUND_LEDGER
+    ) {
+      const pkHash = eBinding.ml_dsa_pubkey_hash
+        ? Buffer.from(eBinding.ml_dsa_pubkey_hash).toString("hex")
+        : "";
+      report(
+        "PASS",
+        `Earlier v0002 STARK recorded binding (${STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+        `exists (bound_at_ledger=${eBinding.bound_at_ledger}, ml_dsa_pk_hash=${pkHash.slice(0, 12)}...)`
+      );
+    } else {
+      report(
+        "FAIL",
+        `Earlier v0002 STARK recorded binding (${STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT})`,
+        `expected bound_at_ledger=${EXPECTED_STARK_HIDDEN_EARLIER_BOUND_LEDGER}, got ${JSON.stringify(eBinding)}`
+      );
+    }
+    report(
+      eNonce === 1 ? "PASS" : "FAIL",
+      `Earlier v0002 STARK recorded account get_nonce (${STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT.slice(0, 10)}...)`,
+      eNonce === 1 ? "nonce == 1" : `expected 1, got ${eNonce}`
+    );
+    const eRebindPk = xdr.ScVal.scvBytes(
+      Buffer.from(StrKey.decodeEd25519PublicKey(STARK_HIDDEN_EARLIER_REBIND_ACCOUNT))
+    );
+    const eRebindNonce = Number(
+      await simulateReadOnly(server, STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT, "get_nonce", [eRebindPk])
+    );
+    report(
+      eRebindNonce === 2 ? "PASS" : "FAIL",
+      `Earlier v0002 STARK re-bind demo account get_nonce (${STARK_HIDDEN_EARLIER_REBIND_ACCOUNT.slice(0, 10)}...)`,
+      eRebindNonce === 2 ? "nonce == 2" : `expected 2, got ${eRebindNonce}`
+    );
+  } catch (err) {
+    report("FAIL", "Earlier v0002 STARK recorded account binding/nonce check", err.message);
+  }
+  await checkContractAndWasm(
+    server,
+    "Earlier v0002 STARK Pin",
+    STARK_HIDDEN_EARLIER_PIN_CONTRACT,
+    RECOVERY_PIN_WASM_HASH
+  );
+  try {
+    const ePinRegistry = String(
+      await simulateReadOnly(server, STARK_HIDDEN_EARLIER_PIN_CONTRACT, "get_registry")
+    );
+    report(
+      ePinRegistry === STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT ? "PASS" : "FAIL",
+      "Earlier v0002 STARK Pin get_registry",
+      ePinRegistry === STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT
+        ? ePinRegistry
+        : `expected ${STARK_HIDDEN_EARLIER_RECOVERY_CONTRACT}, got ${ePinRegistry}`
+    );
+  } catch (err) {
+    report("FAIL", "Earlier v0002 STARK Pin get_registry", err.message);
+  }
+  for (const [label, txHash] of STARK_HIDDEN_EARLIER_TXS) {
+    await checkTxSuccess(server, label, txHash);
+  }
+  for (const [label, account, expected] of [
+    ["Earlier v0002 STARK Pin status, recorded account", STARK_HIDDEN_EARLIER_RECORDED_ACCOUNT, "Pinned"],
+    ["Earlier v0002 STARK Pin status, re-bind demo account", STARK_HIDDEN_EARLIER_REBIND_ACCOUNT, "Rebound"],
+  ]) {
+    try {
+      const pk = xdr.ScVal.scvBytes(Buffer.from(StrKey.decodeEd25519PublicKey(account)));
+      const raw = await simulateReadOnly(server, STARK_HIDDEN_EARLIER_PIN_CONTRACT, "status", [pk]);
       const actual = Array.isArray(raw) ? raw[0] : raw;
       report(
         actual === expected ? "PASS" : "FAIL",
