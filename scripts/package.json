@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test prove-recovery.test.mjs",
+    "test": "node --test prove-recovery.test.mjs compare-scalar-exposure.test.mjs",
     "parity": "node verify-stellar-sdk-parity.mjs",
     "extend-ttl": "node extend-ttl.mjs",
     "ttl:check": "node extend-ttl.mjs --check",
