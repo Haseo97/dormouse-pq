@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "dormouse-stark-hidden-prover"
+version = "0.1.0"
+edition = "2024"
+description = "Dormouse scalar-hiding S-two Circle STARK prover (1024 rows, no preprocessed tree, fold_step=3)"
+
+[dependencies]
+anyhow = "1.0"
+curve25519-dalek = { version = "4.1", default-features = false }
+ed25519-dalek = { version = "2.2", default-features = false }
+fips204 = "0.5.1"
+getrandom = "0.3"
+hex = "0.4.3"
+itertools = "0.12"
+num-traits = "0.2"
+pq-recovery-core = { path = "../../../crates/pq-recovery-core" }
+rand = "0.9"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+stark-hidden-air = { path = "../air" }
+stwo = { git = "https://github.com/starkware-libs/stwo", rev = "d5a6afa9be3bea86032156401d37c079ddd3204d", features = ["prover"] }
+stwo-constraint-framework = { git = "https://github.com/starkware-libs/stwo", rev = "d5a6afa9be3bea86032156401d37c079ddd3204d", features = ["prover"] }

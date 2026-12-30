@@ -1,0 +1,18 @@
+[package]
+name = "stark-hidden-verifier"
+version = "0.1.0"
+edition = "2024"
+description = "Dormouse scalar-hiding Soroban S-two Circle STARK verifier contract"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+soroban-sdk = { version = "=30.0.0", features = ["alloc"] }
+stark-hidden-air = { path = "../air" }
+stwo = { path = "../../vendor/stwo", default-features = false }
+num-traits = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+soroban-sdk = { version = "=30.0.0", features = ["alloc", "testutils"] }
+stark-hidden-table = { path = "../table" }

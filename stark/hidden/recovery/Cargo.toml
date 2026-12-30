@@ -1,0 +1,12 @@
+[package]
+name = "stark-hidden-recovery"
+version = "0.1.0"
+edition = "2021"
+description = "Dormouse scalar-hiding Soroban Recovery Registry (Step 5)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pq-recovery-core = { path = "../../../crates/pq-recovery-core", default-features = false }
+soroban-sdk = "=30.0.0"

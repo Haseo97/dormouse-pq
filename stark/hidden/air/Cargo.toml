@@ -1,0 +1,15 @@
+[package]
+name = "stark-hidden-air"
+version = "0.1.0"
+edition = "2024"
+description = "Dormouse scalar-hiding Circle STARK shared AIR constants, table data, and compact codec (no_std)"
+
+[features]
+default = []
+std = []
+
+[dependencies]
+
+[dev-dependencies]
+curve25519-dalek = { version = "4.1", default-features = false }
+sha2 = { version = "0.10", default-features = false }

@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "air",
+    "table",
+    "verifier",
+    "recovery",
+]
+exclude = [
+    "prover",
+]
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
+
+[profile.release.package.stwo]
+opt-level = 2
+overflow-checks = true
+
+[profile.release.package.stark-hidden-verifier]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.stark-hidden-table]
+opt-level = 2
+overflow-checks = true
