@@ -906,7 +906,7 @@ export default function App() {
               can derive the <strong>Ed25519 private scalar</strong> from a dormant Stellar
               account&apos;s public key, yet <strong>cannot invert SHA-512</strong> to recover the
               original <strong>32-byte seed</strong>. <strong>Dormouse</strong> proves seed
-              ownership inside the RISC Zero zkVM and binds a fresh{" "}
+              ownership with a RISC Zero proof or an experimental S-two STARK, and binds a fresh{" "}
               <strong>ML-DSA-44 (FIPS 204 / CAP-87)</strong> key on Soroban.
             </p>
             <div className="callout callout-warn mono mb-18">
