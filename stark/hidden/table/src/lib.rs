@@ -15,7 +15,7 @@ use soroban_sdk::{Bytes, BytesN, Env, contract, contracterror, contractimpl};
 use stark_hidden_air::params::*;
 use stark_hidden_air::sha512_consts::{SHA512_IV, SHA512_K, word_limbs_16};
 use stark_hidden_air::table_data::{
-    BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5_balanced,
+    BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES,
 };
 use stwo::core::circle::{CirclePoint, CirclePointIndex};
 use stwo::core::constraints::coset_vanishing;
@@ -107,6 +107,80 @@ pub fn compute_lagrange_weights(
         weights.push(sc * h_ys[r] * invs[r]);
     }
     Ok(weights)
+}
+
+/// Fast balanced 51x5 unpack returning biased unsigned limbs `(d[l] + 16) in [0, 31]`
+/// (identical to `unpack_fq_51x5_balanced(bytes)[l] + 16`, verified by unit test).
+#[inline(always)]
+fn unpack_balanced_biased_fast(bytes: &[u8]) -> [u8; 51] {
+    // Load 32 bytes as 4 little-endian u64s (one slice check total)
+    let b: &[u8; 32] = bytes.try_into().unwrap();
+    let w0 = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+    let w1 = u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+    let w2 = u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]);
+    let w3 = u64::from_le_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]]);
+
+    let mut u = [0u8; 51];
+    // Extract 51 x 5-bit limbs directly from w0..w3 (zero bounds checks on input bytes)
+    let mut i = 0usize;
+    while i < 12 {
+        u[i] = ((w0 >> (i * 5)) & 31) as u8;
+        i += 1;
+    }
+    u[12] = (((w0 >> 60) | (w1 << 4)) & 31) as u8;
+    i = 0;
+    while i < 12 {
+        u[13 + i] = ((w1 >> (1 + i * 5)) & 31) as u8;
+        i += 1;
+    }
+    u[25] = (((w1 >> 61) | (w2 << 3)) & 31) as u8;
+    i = 0;
+    while i < 12 {
+        u[26 + i] = ((w2 >> (2 + i * 5)) & 31) as u8;
+        i += 1;
+    }
+    u[38] = (((w2 >> 62) | (w3 << 2)) & 31) as u8;
+    i = 0;
+    while i < 12 {
+        u[39 + i] = ((w3 >> (3 + i * 5)) & 31) as u8;
+        i += 1;
+    }
+
+    // Convert unsigned [0, 31] -> balanced [-16, +15], then store biased (d + 16) in [0, 31].
+    // Note: if val = u[l] + carry >= 16 -> d = val - 32 -> biased = val - 16, carry = 1.
+    //       if val < 16                -> d = val      -> biased = val + 16, carry = 0.
+    // Equivalently: biased = val ^ 16 (since val in 0..32!), wait:
+    //   val in 0..16  -> val + 16 == val ^ 16 (in 16..31)
+    //   val in 16..32 -> val - 16 == val ^ 16 (in 0..15)
+    //   val == 32     -> d = 0 -> biased = 16, carry = 1!
+    let mut carry = 0u32;
+    let mut l = 0usize;
+    while l < 51 {
+        let val = (u[l] as u32).wrapping_add(carry);
+        let c1 = if val >= 16 { 1u32 } else { 0u32 };
+        carry = c1;
+        u[l] = if c1 != 0 { (val - 16) as u8 } else { (val + 16) as u8 };
+        l += 1;
+    }
+    if carry != 0 {
+        // Add 19 to balanced d (stored as d + 16 in u[i]):
+        // d_new = d + c; biased_new = (d + 16) + c = u[i] + c.
+        // Overflow (>= 16 in d <=> >= 32 in biased): subtract 32, carry = 1!
+        let mut c = 19u32;
+        let mut k = 0usize;
+        while k < 51 && c != 0 {
+            let s = (u[k] as u32).wrapping_add(c);
+            if s >= 32 {
+                u[k] = (s - 32) as u8;
+                c = 1;
+            } else {
+                u[k] = s as u8;
+                c = 0;
+            }
+            k += 1;
+        }
+    }
+    u
 }
 
 /// Evaluate all `N_PUBLIC_COLS` (852) public columns at `z` using sparse Lagrange sums.
@@ -251,27 +325,48 @@ pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureFiel
         let (r4_0, r4_1, r4_2, r4_3) = (w_r4[0] as u64, w_r4[1] as u64, w_r4[2] as u64, w_r4[3] as u64);
         for j in 0..TABLE_N_MULTIPLES {
             let pt_off = (k * TABLE_N_MULTIPLES + j) * TABLE_POINT_BYTES;
-            let ymx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
-            let ypx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
-            let t2d = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
+            let ymx = unpack_balanced_biased_fast(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
+            let ypx = unpack_balanced_biased_fast(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
+            let t2d = unpack_balanced_biased_fast(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
             let col_base = j * N_LIMBS_FQ;
             let ta_slice = &mut ta_acc[col_base..col_base + N_LIMBS_FQ];
             let tb_slice = &mut tb_acc[col_base..col_base + N_LIMBS_FQ];
             for l in 0..N_LIMBS_FQ {
                 let a = &mut ta_slice[l];
                 let b = &mut tb_slice[l];
-                let vt = (t2d[l] + 16) as u64;
-                let vm = (ymx[l] + 16) as u64;
-                let vp = (ypx[l] + 16) as u64;
-                a[0] += vt * r0_0 + vm * r2_0 + vp * r4_0;
-                a[1] += vt * r0_1 + vm * r2_1 + vp * r4_1;
-                a[2] += vt * r0_2 + vm * r2_2 + vp * r4_2;
-                a[3] += vt * r0_3 + vm * r2_3 + vp * r4_3;
+                let vt = t2d[l] as u64;
+                let vm = ymx[l] as u64;
+                let vp = ypx[l] as u64;
+                // Max value per acc: 64 * 3 * 31 * (2^31 - 1) < 2^44 << u64::MAX (cannot overflow)
+                a[0] = a[0]
+                    .wrapping_add(vt.wrapping_mul(r0_0))
+                    .wrapping_add(vm.wrapping_mul(r2_0))
+                    .wrapping_add(vp.wrapping_mul(r4_0));
+                a[1] = a[1]
+                    .wrapping_add(vt.wrapping_mul(r0_1))
+                    .wrapping_add(vm.wrapping_mul(r2_1))
+                    .wrapping_add(vp.wrapping_mul(r4_1));
+                a[2] = a[2]
+                    .wrapping_add(vt.wrapping_mul(r0_2))
+                    .wrapping_add(vm.wrapping_mul(r2_2))
+                    .wrapping_add(vp.wrapping_mul(r4_2));
+                a[3] = a[3]
+                    .wrapping_add(vt.wrapping_mul(r0_3))
+                    .wrapping_add(vm.wrapping_mul(r2_3))
+                    .wrapping_add(vp.wrapping_mul(r4_3));
 
-                b[0] += vp * r2_0 + vm * r4_0;
-                b[1] += vp * r2_1 + vm * r4_1;
-                b[2] += vp * r2_2 + vm * r4_2;
-                b[3] += vp * r2_3 + vm * r4_3;
+                b[0] = b[0]
+                    .wrapping_add(vp.wrapping_mul(r2_0))
+                    .wrapping_add(vm.wrapping_mul(r4_0));
+                b[1] = b[1]
+                    .wrapping_add(vp.wrapping_mul(r2_1))
+                    .wrapping_add(vm.wrapping_mul(r4_1));
+                b[2] = b[2]
+                    .wrapping_add(vp.wrapping_mul(r2_2))
+                    .wrapping_add(vm.wrapping_mul(r4_2));
+                b[3] = b[3]
+                    .wrapping_add(vp.wrapping_mul(r2_3))
+                    .wrapping_add(vm.wrapping_mul(r4_3));
             }
         }
     }
@@ -317,6 +412,19 @@ mod tests {
     use super::*;
     use soroban_sdk::Env;
     use stwo::core::channel::{Channel, Keccak256Channel};
+
+    #[test]
+    fn test_fast_unpack_matches_air_balanced_all_1536_entries() {
+        use stark_hidden_air::table_data::unpack_fq_51x5_balanced;
+        for idx in 0..(BASEPOINT_TABLE.len() / 32) {
+            let chunk = &BASEPOINT_TABLE[idx * 32..(idx + 1) * 32];
+            let fast = unpack_balanced_biased_fast(chunk);
+            let ref_bal = unpack_fq_51x5_balanced(chunk);
+            for l in 0..51 {
+                assert_eq!(fast[l], (ref_bal[l] + 16) as u8, "mismatch at entry {idx} limb {l}");
+            }
+        }
+    }
 
     #[test]
     fn test_lagrange_partition_of_unity_and_kronecker() {

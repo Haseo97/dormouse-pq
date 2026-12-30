@@ -24,6 +24,10 @@ lto = true
 opt-level = 2
 overflow-checks = true
 
+[profile.release.package.stark-hidden-air]
+opt-level = 2
+overflow-checks = true
+
 [profile.release.package.stark-hidden-verifier]
 opt-level = "z"
 overflow-checks = true

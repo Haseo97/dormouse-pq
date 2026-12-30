@@ -2,11 +2,22 @@
 name = "stark-hidden-recovery"
 version = "0.1.0"
 edition = "2021"
-description = "Dormouse scalar-hiding Soroban Recovery Registry (Step 5)"
+description = "Dormouse scalar-hiding Soroban Recovery Registry (S-two Circle STARK v0002 + CAP-87 ML-DSA-44)"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["rlib"]
 
 [dependencies]
 pq-recovery-core = { path = "../../../crates/pq-recovery-core", default-features = false }
 soroban-sdk = "=30.0.0"
+
+[dev-dependencies]
+pq-recovery-core = { path = "../../../crates/pq-recovery-core", default-features = true }
+soroban-sdk = { version = "=30.0.0", features = ["testutils"] }
+stark-hidden-table = { path = "../table" }
+stark-hidden-verifier = { path = "../verifier" }
+fips204 = "0.5.1"
+hex = "0.4.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+wasmparser = "0.219"

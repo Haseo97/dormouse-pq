@@ -244,7 +244,7 @@ fn pack_triplet<F: AirField>(l0: F, l1: F, l2: F) -> F {
 
 /// Folded mod (2^255 - 19) convolution `S_k = sum_{i+j=k} P_i Q_j + 19 * sum_{i+j=k+51} P_i Q_j`
 /// for `k in k_start..k_end`.
-#[inline]
+#[inline(never)]
 fn eval_mul_half<F: AirField, S: ConstraintSink<F>>(
     sink: &mut S,
     sel: F,
