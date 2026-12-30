@@ -1,0 +1,5 @@
+# Please do not post secret keys, seeds, or recovery phrases in an issue.
+Contact: https://github.com/Haseo97/dormouse-pq/issues
+Expires: 2027-06-30T00:00:00Z
+Preferred-Languages: en, id
+Canonical: https://dormouse-pq.vercel.app/.well-known/security.txt

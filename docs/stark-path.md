@@ -1,8 +1,84 @@
-# Stage 3 Prototype: S-two Circle STARK Recovery Path (No Groth16)
+# Hash-Based Recovery Path: S-two Circle STARK (No Groth16)
 
-> **Scalar Disclosure Warning (Post-Ed25519 Retirement):** This STARK recovery path reveals the Ed25519 `scalar` (the clamped Ed25519 private key) on-chain. It is **not** a drop-in replacement for the Groth16 path while Ed25519 accounts remain active; it is intended exclusively for Stage 3 (after Ed25519 authorization is retired on Stellar), and in this prototype exclusively for disposable Testnet accounts.
+> **Security & Hiding Notice:** The current STARK path (`stark/hidden/`, `v0002`) proves `encode(clamp(SHA-512(seed)[0..32]) * B) == ed25519_pubkey` inside the S-two Circle STARK circuit and reveals **neither the seed nor the Ed25519 private scalar** on-chain. Hiding is tested empirically (B.1–B.5 across all 592 trace columns), with **no formal zero-knowledge proof** and **no independent cryptographic review**. The security numbers below are our own rough count, not a formal soundness proof. Disposable Stellar Testnet accounts only.
 
 ---
+
+## Current Scalar-Hiding Path (`stark/hidden/`, v0002)
+
+### What Changed & Statement Proved
+
+The earlier STARK path (`v0001`, documented below under [Earlier Version](#earlier-version-v0001-publishes-the-scalar)) proved only `clamp(SHA-512(seed)[0..32]) == scalar` inside the circuit and relied on passing `scalar` into `register_recovery` and calling Soroban's `ed25519_verify`. The current path moves the full Ed25519 base-point multiplication into the S-two AIR (`stark/hidden/`):
+
+- **Statement:** `encode(clamp(SHA-512(seed)[0..32]) * B) == ed25519_pubkey`, bound to `context = SHA-256(canonical 196-byte journal)`.
+- **Public inputs:** `ed25519_pubkey` (32 B) and `context` (32 B). `register_recovery` has 5 arguments (`ed25519_pubkey`, `ml_dsa_pubkey`, `ml_dsa_signature`, `journal`, `proof`) — **no `scalar` argument**.
+- **No `ed25519_verify` host call:** None of the contracts in `stark/hidden/` call Soroban's `ed25519_verify`. In an [early sketch](https://github.com/orgs/stellar/discussions/2089#discussioncomment-20525354) (not a protocol decision), an SDF maintainer describes that a disabled signature scheme would also fail in the verify host functions, which the earlier version depends on.
+- **Circuit summary** (full column layout, constraint degrees, and compile-time M31 bound assertions in [`stark/hidden/DESIGN.md`](../stark/hidden/DESIGN.md)):
+  - `1,024` rows (`LOG_N_ROWS = 10`), `592` committed trace columns, `0` Merkle preprocessed columns (`852` sparse-Lagrange public columns evaluated on-chain at the OODS point by `StarkHiddenTableContract`), `2,135` constraints (total degree `<= 3`), `165` unconstrained blinding rows, `8` composition columns.
+  - Channel domain tag `dormouse-pq/stark-recovery/v0002` + `CIRCUIT_CONSTANTS_DIGEST = 4130e255c3d229d69bbb3dac7bbfe3bda703a46977455771496c44b37e9565da` mixed before the first challenge.
+  - Tested against RFC 8032 vectors, SEP-0005 Vector 1, `1,000` random seeds vs `ed25519-dalek`, `15 / 15` forged witnesses rejected, and a test shows for each of the 18 constraint groups that removing it lets a forged witness through.
+
+### Parameters, Rough Security Count & Shrinkage Results
+
+| Setting / Metric | Initial v0002 (`q=22, pow=16, l=1`) | Final v0002 (`s2-stark-hidden-b8_q21_p20_f3_l4-v2`) |
+|---|---:|---:|
+| PCS / FRI parameters | `log_blowup=8, q=22, pow=16, fold=3, last_deg=1` (`2` coeffs) | `log_blowup=8, q=21, pow=20, fold=3, last_deg=4` (`16` canonical coeffs) |
+| Proof size (20 random seeds) | `114,041–116,761 B` (med `115,305 B`) | `104,885–107,573 B` (med `106,741 B`) |
+| Local real-WASM CPU (10 proofs) | `284.8M–286.7M` (med `286.1M`) | `273.0M–274.7M` (med `273.6M`) |
+| Local real-WASM memory (10 proofs) | `4.48M–4.50M B` | `4.34M–4.36M B` |
+| Proving time (20 seeds, WSL2 release) | med `5.36 s` / max `5.96 s` | med `6.15 s` / max `8.67 s` (grinding med `0.390 s` / max `2.422 s`) |
+| Prover peak RSS | `1,308.3 MiB` | `1,307.1 MiB` |
+| Rough security count (QM31, not a formal proof) | Query+PoW `99.11` bits; FRI `115.42`; batching `112.94`; min col/DEEP **`96.77` bits** | Query `79.33` + PoW `20.00` = **`99.33` bits**; FRI `116.00`; batching `112.94`; min col/DEEP **`96.77` bits** |
+
+### Live Before/After Scalar-Exposure Comparison
+
+Using one fresh disposable account (`GB6AWADHOGNVWOI3JFDDVASFUUKMUT4TI5OAKP7MCZZG7GJBYCOUODNQ`), we generated both bundles from one in-memory seed, submitted the earlier bundle to `CCVH7R24…XPUI` (publishing its scalar on purpose), submitted the new bundle to `CDXCOYVI…PNFP`, and ran `cd scripts && npm ci && npm run compare`:
+
+```text
+Account            GB6AWADHOGNVWOI3JFDDVASFUUKMUT4TI5OAKP7MCZZG7GJBYCOUODNQ (same in both transactions)
+OLD  974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf  scalar in arguments: YES    scalar * B == account key: YES
+NEW  f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec  scalar in arguments: NO     searched 111300 bytes in 18 encodings: not found
+     metadata      searched 475324 bytes: not found
+Control            planted scalar found in 18/18 encodings
+Result             the earlier transaction publishes the private scalar, the new one does not
+Limit              this is a search, not a zero-knowledge proof; see the blinding tests
+```
+
+### Deployed Contracts & Complete Transaction Log (v0002, Stellar Testnet Protocol 30)
+
+- `StarkHiddenTableContract`: `CAYYLAL6NEO2FBYJSOD3G5KJS74MNBHHHE4N4GSQLSONZYFJ6U3ZNIQN` (`75,974 B`, `0` FP, SHA-256 `e0c45dbf803d7651a929578bc3d2875ef92cfbd13bc007b4042b6ebe9abb1bec`)
+- `StarkHiddenVerifierContract`: `CC7ZV4OAZNH623VN3OVXZBKSX4YILSYUTHOQIQEDOTRAGOUTON7ZP2BV` (`116,879 B`, `0` FP, SHA-256 `415ecb8d58eb35a4066ef7fdf78ab245c0d8f3fe1ebae40d5f6820b515d3f1f9`, `DataKey::Table = CAYYLAL6…NIQN`)
+- `StarkHiddenRecoveryContract`: `CDXCOYVIDJQ3NG32XINMOGKZHR2ORFYCGBATFBXLCHVDJRYTV34TPNFP` (`17,381 B`, `0` FP, SHA-256 `abaaa985f915c480dc7e1f5e13609c04f55f022371f74f988c9c28d6646bf2b9`, `verifier = CC7ZV4OA…P2BV`, `network_id = cee0302d…cd472`, `registry_id = c6fca04a33b93ca34f43ded69fdf67f5821ec6495cb1312a8254adcc972c6049`)
+- `RecoveryPinContract` (for v0002): `CABNVYSURDGENYXGCTCW5VUPYI67LHHJNXF3FNCEBXMC3ZVIZC5QJO26` (existing `8,278 B` WASM `d125fbad6ad779c3f5fadc01726b20c13d8140f131cc09d4b54d70acfa8d1a63`, `get_registry() = CDXCOYVI…PNFP`)
+- Unspent demo bundle (`demo/stark-demo-bundle.json`, nonce `0`): `GDLDELPGFEH73PGCDYQK3VY6JD3FXN2KYUJCKV6RYGUTK45ZQ2CKRLDY` (+ 3 spares in `demo/stark-spares/`, all `0` `scalar_hex`)
+
+| # | Operation | Ledger | Declared CPU | TX Bytes | Proposed Fee (stroops) | Actual Fee (stroops) | TX Hash |
+|---|---|---:|---:|---:|---:|---:|---|
+| 1 | Upload `stark_hidden_table.opt.wasm` | `6,519,013` | `64,975,490` | `76,208` | `52,460,059` | `45,628,112` | [`dfb7f41c…476f`](https://stellar.expert/explorer/testnet/tx/dfb7f41c6987e35460cec8483e3d1f5dcaa113ffa4f9765524bf320188ec476f) |
+| 2 | Deploy `StarkHiddenTableContract` | `6,519,040` | `597,203` | `516` | `31,511` | `23,623` | [`8697cc5b…d867`](https://stellar.expert/explorer/testnet/tx/8697cc5be48dd8ab9b6a9daf5b1908a929b39b38a2a68a5b05fb3ef6870dc867) |
+| 3 | Upload `stark_hidden_verifier.opt.wasm` | `6,519,042` | `99,362,869` | `117,112` | `206,149,287` | `179,278,416` | [`af1977c3…fc7f`](https://stellar.expert/explorer/testnet/tx/af1977c3d582755455271bd29afbd68504e307ce4ae171dc7046c51422edfc7f) |
+| 4 | Deploy `StarkHiddenVerifierContract` | `6,519,044` | `751,681` | `600` | `46,905` | `37,042` | [`8d61c4eb…f2b8`](https://stellar.expert/explorer/testnet/tx/8d61c4eb2f263082bf3a6e0923f258a4e8e6a0e1c5e9c214502f69d6e255f2b8) |
+| 5 | Upload `stark_hidden_recovery.opt.wasm` | `6,519,046` | `15,719,076` | `17,616` | `22,089,980` | `19,208,606` | [`e1b4cd79…eba4`](https://stellar.expert/explorer/testnet/tx/e1b4cd79b90be7ef0d85fd2cb59a397bb8d85a73cabbf558c6b6c2d4e415eba4) |
+| 6 | Deploy `StarkHiddenRecoveryContract` | `6,519,048` | `951,692` | `680` | `88,353` | `73,126` | [`af9b336e…571b`](https://stellar.expert/explorer/testnet/tx/af9b336e3c252daf6214188c42cd7e5d0f5ecc2564c649c6b641a0351143571b) |
+| 7 | Deploy `RecoveryPinContract` (v0002) | `6,519,050` | `853,118` | `600` | `46,935` | `37,072` | [`07fdfc2c…1e48`](https://stellar.expert/explorer/testnet/tx/07fdfc2c76c0a95deae72462797f89f4561029ce292cf0deb4ae3c59c4f71e48) |
+| 8 | Extend TTL: 7 deploy entries (`liveUntil=7,083,322`) | `6,519,067` | `0` | `508` | `1,027,171,459` | `893,190,646` | [`45a2b862…8b7c`](https://stellar.expert/explorer/testnet/tx/45a2b8623ee51c0210241e0f857a7fd5d6f1b23388a9d34023fdeda5da988b7c) |
+| 9 | Comparison OLD `register_recovery` (`GB6AWADH…` on `CCVH…`) | `6,519,108` | `130,329,615` | `87,884` | `666,694` | `590,319` | [`974c0c79…9ddf`](https://stellar.expert/explorer/testnet/tx/974c0c790843abc41edba5bc6065b12bbe43ad9a0210edca3226500c0ee79ddf) |
+| 10 | Live v0002 `register_recovery` (`GB6AWADH…`, `106,549 B` proof) | `6,519,110` | `289,143,776` | `111,300` | `770,485` | `689,004` | [`f3047125…12ec`](https://stellar.expert/explorer/testnet/tx/f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec) |
+| 11 | `pin` recorded account (`GB6AWADH…`) | `6,519,124` | `1,189,349` | `684` | `66,768` | `54,392` | [`b783b9e3…9f8`](https://stellar.expert/explorer/testnet/tx/b783b9e36f29480dc9d58226973a1761c84aa507a31807601e2b685c9cdff9f8) |
+| 12 | Extend TTL: `Binding`, `Nonce`, `Pin` (`GB6AWADH…`, `7,083,321`) | `6,519,126` | `0` | `540` | `1,676,979` | `1,454,314` | [`0af5b854…22a9`](https://stellar.expert/explorer/testnet/tx/0af5b85408fdbc1b71761329e4cf44d3152caba014fe4171816c08a94c1a22a9) |
+| 13 | Re-bind demo: owner `register_recovery` nonce `0` (`GAORTQWA…`) | `6,519,421` | `289,516,225` | `111,812` | `774,158` | `692,261` | [`44b3c0f6…5686`](https://stellar.expert/explorer/testnet/tx/44b3c0f61d10fe14d4b9236375c8ae5cc35e0bb41da7c1d15841ee5c39135686) |
+| 14 | Re-bind demo: `pin` (`GAORTQWA…`) | `6,519,424` | `1,189,349` | `684` | `67,093` | `54,674` | [`a598b388…9cf0cd`](https://stellar.expert/explorer/testnet/tx/a598b3889c52d955152a009181ba6503219d4c80337f2d020d7cfc43429cf0cd) |
+| 15 | Re-bind demo: second `register_recovery` nonce `1` (`GAORTQWA…`) | `6,519,426` | `289,999,357` | `112,196` | `370,809` | `341,577` | [`620be75d…36b0`](https://stellar.expert/explorer/testnet/tx/620be75dbb73ad5b1cbc24eb2dba88bab6040219b95e7e01720116ae6de836b0) |
+| 16 | Re-bind demo: extend TTL (`GAORTQWA…`, `liveUntil=7,083,321`) | `6,519,429` | `0` | `540` | `1,688,219` | `1,464,088` | [`14233577…320`](https://stellar.expert/explorer/testnet/tx/14233577b7ad19feb7935fd6fb1f8fce97df0a44be6a8a9272a53ef0f0c3d320) |
+
+- **Live simulations (`GB6AWADH…` & `GAORTQWA…`):** `verify_bound_signature` valid `true` (`2,342,519` CPU) / tampered CAP-87 trap; `GB6AWADH…` pin `status = Pinned`, `verify_pinned_signature` valid `true` (`2,982,237` CPU) / tampered CAP-87 trap; `GAORTQWA…` pin `status = Rebound`, `verify_pinned_signature` returns `#6` for both key 1 (`98e1f229…`) and key 2 (`1b779489…`); live attack simulations on `CDXCOYVI…PNFP`: old v0001 proof -> `#2`, 1-byte changed proof -> `#2`, foreign account proof -> `#2`, repeated nonce `0` -> `#13`.
+- **Known limits (v0002):** No formal ZK proof and no independent review; B.2/B.3 rank checks cover all `592` committed trace columns (`+65` minimum free-cell margin at `q = 21`) and do not cover the `8` composition columns; rough security count inherits S-two commit `d5a6afa9`'s whitepaper caveat on non-squaring-consistent query sampling; `stark/hidden/verifier/src/soroban_keccak.rs` is adapted from S-two under Apache-2.0; disposable Testnet accounts only; recovering a real classic account requires a protocol change.
+
+---
+
+## Earlier Version (v0001, publishes the scalar)
+
+> **Scalar Disclosure Warning (Earlier v0001 Version):** The earlier STARK recovery path below (`stark/`, `CCVH7R24…XPUI`) reveals the Ed25519 `scalar` (the clamped Ed25519 private key) on-chain. It is kept in the repository for reference and for the before/after comparison only; new bundles use `stark/hidden/` (`v0002`) above.
 
 ## 1. Overview & Architecture
 
@@ -186,8 +262,7 @@ The local rows use one fixed proof. The two live transactions use different acco
   - `get_config()`: `verifier = CDXIXI3D…YD53`, `network_id = cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472`, `registry_id = 5196f696bc757e4f18b1b88d54591618c5439bd1654a41ca8583fd2a7949476c`
 - Deployer (`stark-sim-tmp`): `GAUYSOC4JFVS4LUWTYEMUCJQYICBM3BAOWOVCPHCH62KCCWV3LM73FCH`
 - Disposable live recovery account (nonce `1`): `GA5TNKXPDUK2S4H26X4UCQEFPRCHLPCAHBVHB3PSHS5476WXY5LXHZLQ`
-- Unspent demo bundle (`demo/stark-demo-bundle.json`, nonce `0`): `GARSZPKGGWLLCSBEG3XV5J3MY5DTVCNZZGIJS2WTFA7OXI36Z5S33GUX`
-- Spare demo bundles (`demo/stark-spares/`, nonce `0`): Section 04b loads the first unspent one if the demo bundle is submitted by someone
+- Earlier unspent demo bundle (`GARSZPKGGWLLCSBEG3XV5J3MY5DTVCNZZGIJS2WTFA7OXI36Z5S33GUX`, nonce `0`) and 3 earlier spares: replaced in `demo/stark-demo-bundle.json` and `demo/stark-spares/` by `v0002` bundles; the earlier files remain in Git history at commit `5669c5e`.
 
 ### 5.2 Testnet Transaction Log (Total Real Spend: `78.2531418 XLM`)
 State before the upload (ledger `6,399,835`, `2026-12-23`): `live_soroban_state_size_avg = 7,506,287,248` B, `write_fee_1kb = 1,425` stroops/KB (`fee_write1_kb = 437` stroops/KB).
@@ -269,31 +344,74 @@ These contracts stay on Testnet, but their TTL will not be extended again.
 
 ## 6. How to Rerun All Tests
 
-```bash
-# 1. Contract tests (22 tests: happy path, #6-#13 pre-checks, forged Attack #1 & #12 -> #2,
-#    legacy k96_b6_q13_p18 proof -> #2, 200 random 1-byte proof flips seed 0x5eed1b2220260001 -> #2,
-#    real 2-contract WASM benchmark and Recovery Pin WASM test when WASMs exist) + 65 stwo tests + 9 doc-tests
-cargo test --manifest-path stark/Cargo.toml -- --nocapture
+Without the built WASMs, the fetched Recovery Pin WASM, and (for `stark/hidden`) the generated `step5-fixtures`, the two real-WASM tests in each workspace are skipped, and this is also the case in GitHub CI.
 
-# Optional: build both WASMs, fetch the deployed Recovery Pin WASM, and enforce the real-WASM tests
+```bash
+# 1. Scalar-hiding STARK contract tests (18 tests: 2 air, 2 table, 14 recovery incl. 200 1-byte flips,
+#    v0001/prev-params/pow16/15-17-coeff/mutated-coeff rejections, Gate 3 real-WASM, Recovery Pin WASM)
+cargo test --manifest-path stark/hidden/Cargo.toml -- --nocapture
+
+# Optional: build and optimize all three hidden contracts, fetch the Recovery Pin WASM,
+# generate the step5 fixtures, and enforce the two real-WASM tests
+stellar contract build --manifest-path stark/hidden/table/Cargo.toml
+stellar contract build --manifest-path stark/hidden/verifier/Cargo.toml
+stellar contract build --manifest-path stark/hidden/recovery/Cargo.toml
+stellar contract optimize --wasm stark/hidden/target/wasm32v1-none/release/stark_hidden_table.wasm --wasm-out stark/hidden/target/wasm32v1-none/release/stark_hidden_table.opt.wasm
+stellar contract optimize --wasm stark/hidden/target/wasm32v1-none/release/stark_hidden_verifier.wasm --wasm-out stark/hidden/target/wasm32v1-none/release/stark_hidden_verifier.opt.wasm
+stellar contract optimize --wasm stark/hidden/target/wasm32v1-none/release/stark_hidden_recovery.wasm --wasm-out stark/hidden/target/wasm32v1-none/release/stark_hidden_recovery.opt.wasm
+stellar contract fetch --id CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD --network testnet --out-file stark/hidden/target/wasm32v1-none/release/recovery_pin.wasm
+(cd stark/hidden/prover && cargo run --release -- --gen-step5-fixtures ../target/step5-fixtures CBNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFU7WI)
+STARK_REQUIRE_WASM=1 cargo test --manifest-path stark/hidden/Cargo.toml -- --nocapture
+
+# 2. Scalar-hiding prover, circuit & blinding tests (11 tests: RFC 8032 + SEP-0005 + 1,000 seeds,
+#    15 forged witnesses, 18-group constraint removal, B.1-B.5 across 592 cols, 20-proof Gate 2) — nightly-2026-01-15
+cargo test --release --manifest-path stark/hidden/prover/Cargo.toml -- --nocapture
+
+# 3. Earlier v0001 STARK contract tests (22 recovery + 65 stwo + 9 doc-tests) & prover B.1-B.5 (4 tests)
+cargo test --manifest-path stark/Cargo.toml -- --nocapture
+cargo test --release --manifest-path stark/prover/Cargo.toml -- --nocapture
+
+# Optional: build both earlier WASMs, fetch the deployed Recovery Pin WASM, and enforce the two real-WASM tests
 stellar contract build --manifest-path stark/verifier/Cargo.toml --out-dir stark/target/wasm-out
 stellar contract build --manifest-path stark/recovery/Cargo.toml --out-dir stark/target/wasm-out
 stellar contract fetch --id CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD --network testnet --out-file stark/target/wasm-out/recovery_pin.wasm
 STARK_REQUIRE_WASM=1 cargo test --manifest-path stark/Cargo.toml -- --nocapture
 
-# 2. Prover & seed-hiding tests (B.1 exact Lagrange 260/260, B.2/B.3 full M31 ranks,
-#    B.4 exact seed-swap solvability, B.5 distinctness) — uses pinned nightly-2026-01-15
-cargo test --release --manifest-path stark/prover/Cargo.toml -- --nocapture
-
-# 3. Generate a disposable Testnet STARK bundle locally (about 1-2 s after the initial nightly build)
+# 4. Generate a disposable Testnet scalar-hiding STARK bundle locally (~6-8 s after initial build)
 node scripts/prove-recovery.mjs --stark --random-demo --out my-stark-bundle.json
 
-# 4. Run full offline suite including STARK contract & prover checks
+# 5. Run full offline suite including both STARK paths (9 groups)
 ./check.sh --with-stark
 
-# 5. Verify all 70 live Testnet claims (including STARK contracts, config, tx, nonces, pins, and TTLs)
+# 6. Verify all 110 live Testnet claims (both STARK paths, contracts, configs, txs, nonces, pins, 44 TTLs)
 cd scripts && npm ci && npm run verify
+
+# 7. Run the live before/after scalar-exposure comparison on Testnet (plus 8 offline tests in npm test)
+cd scripts && npm ci && npm run compare
 ```
+
+### Reproducing the deployed v0002 WASM hashes
+
+The optional commands above are for tests. They produce smaller files with other hashes, because `stellar contract build` uses other build settings. The deployed files were built on Windows with the commands below, Rust stable `1.100.1` (`rustc 1.100.1 (20ddd0171 2026-11-25)`), and Stellar CLI `30.1.0`. We have not checked whether another operating system gives the same bytes.
+
+```powershell
+$env:CARGO_BUILD_RUSTFLAGS="--remap-path-prefix=$HOME\.cargo\registry\src="
+$env:STELLAR_CLI_VERSION='30.1.0'
+$env:SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2='1'
+cargo rustc --manifest-path stark\hidden\table\Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+cargo rustc --manifest-path stark\hidden\verifier\Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+cargo rustc --manifest-path stark\hidden\recovery\Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+$w='stark\hidden\target\wasm32v1-none\release'
+stellar contract optimize --wasm "$w\stark_hidden_table.wasm" --wasm-out "$w\stark_hidden_table.opt.wasm"
+stellar contract optimize --wasm "$w\stark_hidden_verifier.wasm" --wasm-out "$w\stark_hidden_verifier.opt.wasm"
+stellar contract optimize --wasm "$w\stark_hidden_recovery.wasm" --wasm-out "$w\stark_hidden_recovery.opt.wasm"
+Get-FileHash "$w\stark_hidden_table.opt.wasm", "$w\stark_hidden_verifier.opt.wasm", "$w\stark_hidden_recovery.opt.wasm" -Algorithm SHA256
+```
+
+Expected SHA-256 values (matching the deployed Testnet WASMs):
+- `stark_hidden_table.opt.wasm` (`75,974 B`): `e0c45dbf803d7651a929578bc3d2875ef92cfbd13bc007b4042b6ebe9abb1bec`
+- `stark_hidden_verifier.opt.wasm` (`116,879 B`): `415ecb8d58eb35a4066ef7fdf78ab245c0d8f3fe1ebae40d5f6820b515d3f1f9`
+- `stark_hidden_recovery.opt.wasm` (`17,381 B`): `abaaa985f915c480dc7e1f5e13609c04f55f022371f74f988c9c28d6646bf2b9`
 
 ---
 

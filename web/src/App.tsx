@@ -9,6 +9,7 @@ import {
   RECORDED_TESTNET_TXS,
   RECOVERY_PIN_CONTRACT,
   REGISTRY_V2_CONTRACT,
+  STARK_EARLIER_COMPARISON_TX,
   STARK_REBIND_DEMO,
   STARK_RECORDED_TX,
   STARK_RECOVERY_CONTRACT,
@@ -607,7 +608,29 @@ export default function App() {
       setStarkAttackResults((prev) => ({ ...prev, [id]: { loading: true } }));
       let foreignProofHex: string | undefined;
       if (id === "foreign_proof") {
-        foreignProofHex = await loadForeignStarkProofHex(starkBundle);
+        try {
+          foreignProofHex = await loadForeignStarkProofHex(starkBundle);
+        } catch (err) {
+          if (epoch !== starkEpoch.current) return;
+          const raw = err instanceof Error ? err.message : String(err);
+          setStarkAttackResults((prev) => ({
+            ...prev,
+            [id]: {
+              loading: false,
+              outcome: {
+                ok: false,
+                error: {
+                  code: "NETWORK_RPC_ERROR",
+                  title: "Failed to load spare STARK bundle",
+                  message: raw,
+                  layer: "network",
+                  raw,
+                },
+              },
+            },
+          }));
+          continue;
+        }
         if (epoch !== starkEpoch.current) return;
       }
       const outcome = await simulateStarkAttackScenario(starkBundle, id, { foreignProofHex });
@@ -875,10 +898,10 @@ export default function App() {
               preimage proof are quantum-resistant, but the{" "}
               <strong>Groth16 / BN254 wrapper is NOT quantum-safe</strong> (vulnerable to
               Shor&apos;s algorithm). Stage 2 (PQ signers for classic accounts) is not live yet;
-              this contract is a reference Recovery Registry implementation. A separate Stage 3
-              prototype (<a href="#stark-path">Section 04b</a>) verifies an S-two STARK on Soroban
-              without Groth16/BN254, but reveals the Ed25519 private scalar, so it is meant for
-              after Ed25519 is retired.
+              this contract is a reference Recovery Registry implementation. A second path (
+              <a href="#stark-path">Section 04b</a>) verifies an S-two STARK on Soroban without
+              Groth16/BN254, and reveals neither the seed nor the Ed25519 private scalar. It is
+              experimental and has not been independently reviewed.
             </div>
             <div className="btn-row">
               <button
@@ -1743,18 +1766,42 @@ export default function App() {
           </div>
         </section>
 
-        {/* SECTION 4B: STAGE 3 S-TWO STARK PATH (NO GROTH16, SIMULATION) */}
+        {/* SECTION 4B: HASH-BASED S-TWO STARK PATH (NO GROTH16, SIMULATION) */}
         <section id="stark-path">
           <div className="section-head mono">
-            04b · Stage 3 Prototype: S-two Circle STARK Path (No Groth16 · Simulation)
+            04b · Hash-Based Recovery: S-two STARK, No Groth16 (Simulation)
           </div>
-          <div className="callout callout-warn small mb-14">
-            <strong>[SCALAR DISCLOSURE WARNING]</strong> This STARK recovery path reveals the
-            Ed25519 private scalar (the Ed25519 private key) on-chain. It is intended for after
-            Ed25519 is retired on Stellar, and in this prototype for disposable Testnet accounts.
-            Trace blinding uses random padding rows and <span className="mono">rho</span> columns
-            with rank and seed-swap checks, without a formal zero-knowledge proof or independent
-            review. A separate Recovery Pin instance covers STARK bindings.
+          <div className="callout callout-ok small mb-14">
+            <div>
+              <strong>[PRIVATE SCALAR NOT EXPOSED]</strong> The proof now covers the whole way from
+              the seed to the account key, so the transaction carries neither the seed nor the
+              Ed25519 private scalar. Our earlier version published the scalar. Hiding is tested,
+              with no formal zero-knowledge proof and no independent review. Disposable Testnet
+              accounts only.
+            </div>
+            <div className="callout-links mono">
+              <a
+                href="https://github.com/Haseo97/dormouse-pq#the-private-scalar-is-no-longer-exposed"
+                target="_blank"
+                rel="noreferrer"
+              >
+                How it changed (README) ↗
+              </a>
+              <a
+                href={`${EXPLORER_TX_BASE}${STARK_EARLIER_COMPARISON_TX}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Earlier transaction, scalar visible ↗
+              </a>
+              <a
+                href={`${EXPLORER_TX_BASE}${STARK_RECORDED_TX.txHash}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                New transaction, no scalar ↗
+              </a>
+            </div>
           </div>
 
           <div className="grid-2 mb-16">
@@ -2113,10 +2160,10 @@ export default function App() {
               STARK (FRI/Poseidon2) and ML-DSA-44 (CAP-87) signatures are quantum-resistant, the
               outer Groth16 wrapper over BN254 remains vulnerable to Shor&apos;s algorithm (a
               quantum adversary could forge a Groth16 proof). A production protocol version requires
-              a native STARK/FRI or post-quantum ZK verifier in Stellar Core / Soroban. The Stage 3
-              prototype in <a href="#stark-path">Section 04b</a> replaces this wrapper with an S-two
-              STARK verifier, as a Soroban WASM contract and not a native host function, and it
-              reveals the Ed25519 private scalar.
+              a native STARK/FRI or post-quantum ZK verifier in Stellar Core / Soroban. The path in{" "}
+              <a href="#stark-path">Section 04b</a> replaces this wrapper with an S-two STARK
+              verifier, as a Soroban WASM contract and not a native host function. It reveals neither
+              the seed nor the private scalar, and it is unreviewed.
             </li>
             <li>
               <strong>Stage 2 is not live yet — reference implementation:</strong>{" "}
