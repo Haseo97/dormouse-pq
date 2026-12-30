@@ -21,6 +21,7 @@ pub const BASEPOINT_TABLE_SHA256: [u8; 32] = [
     0x74, 0x9f, 0x62, 0x1a, 0x61, 0x56, 0xb8, 0xdf,
 ];
 
+#[cfg(feature = "table-data")]
 pub static BASEPOINT_TABLE: &[u8; TABLE_TOTAL_BYTES] = include_bytes!("ed25519_table.bin");
 
 /// Unpack a 32-byte canonical little-endian F_q value (< 2^255 - 19) into 51 unsigned 5-bit limbs.

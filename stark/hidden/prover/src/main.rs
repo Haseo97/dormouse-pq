@@ -1,484 +1,694 @@
-//! Dormouse scalar-hiding Circle STARK prover (Step 2 cost probe + table Lagrange check).
+//! Dormouse Scalar-Hiding S-two Circle STARK Prover (`dormouse-stark-hidden-prover`).
+//!
+//! Proves `encode(clamp(SHA-512(seed)[0..32]) * B) == ed25519_pubkey` bound to a 32-byte
+//! `context = SHA-256(canonical 196-byte journal)` WITHOUT revealing `seed` or `scalar`.
+//!
+//! Hiding note: Every proof masks all free cells and `rho` columns with fresh uniform M31
+//! randomness from the OS CSPRNG (`getrandom`). Hiding is tested empirically (B.1–B.5), but
+//! there is no formal zero-knowledge proof and no independent cryptographic review.
+//! Use ONLY with disposable Testnet accounts; Mainnet passphrases are refused.
 
-mod compact;
+mod air_component;
 mod trace_gen;
 
 #[cfg(test)]
+mod blinding_tests;
+#[cfg(test)]
 mod circuit_tests;
 
-use std::path::PathBuf;
-use std::time::Instant;
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow};
-use num_traits::Zero;
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
-use stark_hidden_air::params::*;
-use stark_hidden_air::sha512_consts::{SHA512_IV, SHA512_K, word_limbs_16};
-use stark_hidden_air::table_data::{
-    BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5_balanced,
+use anyhow::{Context, Result, anyhow, bail};
+use fips204::ml_dsa_44;
+use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
+use pq_recovery_core::{
+    ML_DSA_44_CONTEXT, RecoveryGuestInput, compute_recovery_journal, decode_stellar_g_address,
+    decode_stellar_secret_seed, hash_ml_dsa_pubkey, stellar_network_id, stellar_registry_id,
 };
-use stwo::core::ColumnVec;
-use stwo::core::air::Component;
-use stwo::core::channel::{Channel, Keccak256Channel};
-use stwo::core::circle::{CirclePoint, CirclePointIndex};
-use stwo::core::constraints::coset_vanishing;
-use stwo::core::fields::m31::{BaseField, P};
-use stwo::core::fields::qm31::SecureField;
-use stwo::core::fields::batch_inverse;
-use stwo::core::fri::FriConfig;
-use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig};
-use stwo::core::poly::circle::CanonicCoset;
-use stwo::core::utils::bit_reverse_coset_to_circle_domain_order;
-use stwo::core::vcs::keccak256_hash::Keccak256Hash;
-use stwo::core::vcs_lifted::keccak256_merkle::{Keccak256MerkleChannel, Keccak256MerkleHasher};
-use stwo::core::verifier::verify as stwo_verify;
-use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
-use stwo::prover::poly::BitReversedOrder;
-use stwo::prover::poly::circle::{CircleEvaluation, PolyOps};
-use stwo::prover::{CommitmentSchemeProver, prove};
-use stwo_constraint_framework::{
-    EvalAtRow, FrameworkComponent, FrameworkEval, ORIGINAL_TRACE_IDX, TraceLocationAllocator,
+use serde::{Deserialize, Serialize};
+use stark_hidden_air::constraints::ConstraintMask;
+use stark_hidden_air::params::{CIRCUIT_CONSTANTS_DIGEST, DOMAIN_TAG_V2};
+
+use crate::air_component::{
+    pinned_pcs_config_v2, precompute_public_polys, prove_hidden_trace, verify_hidden_proof_bytes,
 };
+use crate::trace_gen::generate_trace;
 
-use crate::compact::{EMPTY_PP_ROOT, decode_fixed_v2, encode_fixed_v2};
+pub const PROOF_SYSTEM_ID: &str = "s2-stark-hidden-b8_q22_p16_f3-v2";
+const KEY_FILE_FORMAT: &str = "dormouse-ml-dsa-44-key-v1";
+const DEFAULT_ACTION_CONTEXT: &str = "stellar-pq-action-v1";
+const KEY_FILE_WARNING: &str =
+    "SECRET ML-DSA-44 RECOVERY KEY — NEVER SHARE OR COMMIT THIS FILE. Without this file the recovered account cannot sign.";
 
-fn init_skeleton_channel(
-    channel: &mut impl Channel,
-    n_cols: u32,
-    public_key: &[u8; 32],
-    context: &[u8; 32],
-    config: &PcsConfig,
-) {
-    let mut words = [0u32; 25];
-    for (block_idx, block) in [DOMAIN_TAG_V2, *public_key, *context].iter().enumerate() {
-        for (i, chunk) in block.chunks_exact(4).enumerate() {
-            words[block_idx * 8 + i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+/// JSON request read from stdin (keeps raw Ed25519 seed out of CLI args, env vars, and logs).
+#[derive(Deserialize)]
+pub(crate) struct ProverRequest {
+    /// 32-byte raw Ed25519 seed as 64-char hex OR Stellar `S...` 56-char secret seed.
+    pub seed: String,
+    pub network_passphrase: String,
+    pub registry_address: String,
+    pub nonce: u64,
+    /// Path to create a new `.pq-key.json` file or load an existing one when `use_existing_pq_key = true`.
+    pub pq_key_path: String,
+    #[serde(default)]
+    pub use_existing_pq_key: bool,
+    /// Optional output path for the public recovery bundle JSON. If omitted or `"-"`, prints to stdout.
+    #[serde(default)]
+    pub out_path: Option<String>,
+    /// Optional 32-byte deterministic ML-DSA-44 keygen seed hex (fixtures/tests only; default: OS CSPRNG).
+    #[serde(default)]
+    pub ml_dsa_keygen_seed_hex: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub(crate) struct StarkHiddenBenchmarks {
+    pub stark_time_secs: f64,
+    pub verify_native_ms: f64,
+    pub proof_bytes: usize,
+}
+
+/// Public scalar-hiding STARK recovery bundle.
+/// Contains NO Ed25519 seed, NO `scalar_hex`, and NO ML-DSA-44 secret seed.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub(crate) struct StarkHiddenRecoveryBundle {
+    pub proof_system: String,
+    pub stellar_g_address: String,
+    pub ed25519_pubkey_hex: String,
+    pub ml_dsa_pubkey_hex: String,
+    pub ml_dsa_pubkey_hash_hex: String,
+    pub ml_dsa_signature_hex: String,
+    pub ml_dsa_context_hex: String,
+    pub post_action_msg_hex: String,
+    pub post_action_ctx_hex: String,
+    pub post_action_sig_hex: String,
+    pub proof_hex: String,
+    pub journal_hex: String,
+    pub journal_digest_hex: String,
+    pub registry_address: String,
+    pub registry_id_hex: String,
+    pub network_passphrase: String,
+    pub network_id_hex: String,
+    pub nonce: u64,
+    pub benchmarks: StarkHiddenBenchmarks,
+}
+
+/// Exact same `.pq-key.json` schema as `zkvm/host` and `stark/prover`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+struct MlDsaKeyFile {
+    format: String,
+    ml_dsa_seed_hex: String,
+    ml_dsa_pubkey_hash_hex: String,
+    stellar_g_address: String,
+    registry_address: String,
+    network_passphrase: String,
+    nonce: u64,
+    warning: String,
+}
+
+fn fill_os_random(buf: &mut [u8]) -> Result<()> {
+    getrandom::fill(buf).map_err(|e| anyhow!("OS CSPRNG getrandom failed: {e}"))
+}
+
+fn parse_seed_input(raw: &str) -> Result<[u8; 32]> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 56 && trimmed.starts_with('S') {
+        decode_stellar_secret_seed(trimmed)
+            .map_err(|e| anyhow!("Invalid Stellar S... secret seed: {e}"))
+    } else if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let bytes = hex::decode(trimmed).map_err(|_| anyhow!("Invalid hex Ed25519 seed"))?;
+        bytes
+            .try_into()
+            .map_err(|_| anyhow!("Hex Ed25519 seed must be 32 bytes"))
+    } else {
+        bail!("Seed must be a 56-char Stellar S... StrKey or 64-char hex string");
+    }
+}
+
+fn save_key_file(path: &Path, key_file: &MlDsaKeyFile) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create parent directory for PQ key file {}", path.display())
+            })?;
         }
     }
-    words[24] = n_cols;
-    channel.mix_u32s(&words);
-    config.mix_into(channel);
-}
 
-#[derive(Clone)]
-struct SkeletonEval {
-    n_cols: usize,
-}
+    let payload = format!("{}\n", serde_json::to_string_pretty(key_file)?);
 
-impl FrameworkEval for SkeletonEval {
-    fn log_size(&self) -> u32 {
-        LOG_N_ROWS
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
 
-    fn max_constraint_log_degree_bound(&self) -> u32 {
-        LOG_N_ROWS + 1
-    }
-
-    fn evaluate<E: EvalAtRow>(&self, mut eval: E) -> E {
-        let one = E::F::from(BaseField::from_u32_unchecked(1));
-        let two = E::F::from(BaseField::from_u32_unchecked(2));
-        for c in 0..self.n_cols {
-            let x = if c < 128 {
-                let [v, _, _, _] = eval.next_interaction_mask(ORIGINAL_TRACE_IDX, [0, -1, -2, -3]);
-                v
-            } else if c < 192 {
-                let [v, _, _] = eval.next_interaction_mask(ORIGINAL_TRACE_IDX, [0, -2, -15]);
-                v
-            } else if c < 200 {
-                let [v, _] = eval.next_interaction_mask(ORIGINAL_TRACE_IDX, [0, -4]);
-                v
-            } else if c < 204 {
-                let [v, _, _] = eval.next_interaction_mask(ORIGINAL_TRACE_IDX, [0, -7, -16]);
-                v
-            } else if c < 260 {
-                let [v] = eval.next_interaction_mask(ORIGINAL_TRACE_IDX, [0]);
-                v
-            } else if c < 515 {
-                let [v, _] = eval.next_interaction_mask(ORIGINAL_TRACE_IDX, [0, -1]);
-                v
-            } else {
-                let [v] = eval.next_interaction_mask(ORIGINAL_TRACE_IDX, [0]);
-                v
-            };
-            eval.add_constraint(x.clone() * (x.clone() - one.clone()) * (x - two.clone()));
-        }
-        eval
-    }
-}
-
-fn natural_cols_to_circle_evals(
-    cols: &[Vec<u32>],
-) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-    let domain = CanonicCoset::new(LOG_N_ROWS).circle_domain();
-    cols.iter()
-        .map(|col| {
-            assert_eq!(col.len(), N_ROWS);
-            let mut felts: Vec<BaseField> =
-                col.iter().map(|&v| BaseField::from_u32_unchecked(v)).collect();
-            bit_reverse_coset_to_circle_domain_order(&mut felts);
-            CircleEvaluation::<SimdBackend, BaseField, BitReversedOrder>::new(
-                domain,
-                BaseColumn::from_iter(felts),
+    let mut file = opts.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow!(
+                "Refusing to overwrite existing PQ key file at {}. Choose a new path or pass use_existing_pq_key=true.",
+                path.display()
             )
-        })
-        .collect()
-}
-
-fn read_vm_hwm_kib() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("VmHWM:") {
-            let num = rest.split_whitespace().next()?;
-            return num.parse::<u64>().ok();
+        } else {
+            anyhow!("Failed to create PQ key file at {}: {e}", path.display())
         }
-    }
-    None
-}
+    })?;
 
-fn prove_skeleton_once(
-    n_cols: usize,
-    cfg: PcsConfig,
-    seed: u64,
-) -> Result<(Vec<u8>, f64, [u8; 32], [u8; 32])> {
-    let mut rng = StdRng::seed_from_u64(seed);
-    let mut pk = [0u8; 32];
-    let mut ctx = [0u8; 32];
-    rng.fill(&mut pk);
-    rng.fill(&mut ctx);
-
-    let mut cols = vec![vec![0u32; N_ROWS]; n_cols];
-    for col in cols.iter_mut() {
-        for cell in col.iter_mut() {
-            *cell = rng.random_range(0..3u32);
-        }
-    }
-
-    let twiddles = SimdBackend::precompute_twiddles(
-        CanonicCoset::new(LOG_N_ROWS + 1 + cfg.fri_config.log_blowup_factor)
-            .circle_domain()
-            .half_coset,
-    );
-
-    let t0 = Instant::now();
-    let channel = &mut Keccak256Channel::default();
-    init_skeleton_channel(channel, n_cols as u32, &pk, &ctx, &cfg);
-
-    let mut cs =
-        CommitmentSchemeProver::<SimdBackend, Keccak256MerkleChannel>::new(cfg, &twiddles);
-    // Tree 0: EMPTY preprocessed tree!
-    let tb0 = cs.tree_builder();
-    tb0.commit(channel);
-    let pp_root = cs.trees[0].commitment.root().0;
-    assert_eq!(
-        pp_root, EMPTY_PP_ROOT,
-        "empty tree 0 root mismatch: got {}",
-        hex::encode(pp_root)
-    );
-
-    // Tree 1: trace columns
-    let mut tb1 = cs.tree_builder();
-    tb1.extend_evals(natural_cols_to_circle_evals(&cols));
-    tb1.commit(channel);
-
-    let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(&[]);
-    let component =
-        FrameworkComponent::new(&mut allocator, SkeletonEval { n_cols }, SecureField::zero());
-    let proof = prove::<SimdBackend, Keccak256MerkleChannel>(&[&component], channel, cs)
-        .map_err(|e| anyhow!("skeleton prove failed: {e:?}"))?;
-    let prove_secs = t0.elapsed().as_secs_f64();
-
-    let mask_lens: Vec<usize> = (0..n_cols).map(|c| skeleton_mask_len(c, n_cols)).collect();
-    let encoded = encode_fixed_v2(&proof, &mask_lens);
-
-    // Roundtrip decode + native verify
-    let decoded = decode_fixed_v2::<Keccak256MerkleHasher>(&encoded, cfg, &mask_lens, EMPTY_PP_ROOT)
-        .map_err(|e| anyhow!("decode_fixed_v2 failed: {e}"))?;
-    let v_ch = &mut Keccak256Channel::default();
-    init_skeleton_channel(v_ch, n_cols as u32, &pk, &ctx, &cfg);
-    let v_cs = &mut CommitmentSchemeVerifier::<Keccak256MerkleChannel>::new(cfg);
-    let mut v_alloc = TraceLocationAllocator::new_with_preprocessed_columns(&[]);
-    let v_comp =
-        FrameworkComponent::new(&mut v_alloc, SkeletonEval { n_cols }, SecureField::zero());
-    let sizes = v_comp.trace_log_degree_bounds();
-    v_cs.commit(Keccak256Hash(EMPTY_PP_ROOT), &sizes[0], v_ch);
-    v_cs.commit(decoded.commitments[1], &sizes[1], v_ch);
-    stwo_verify(&[&v_comp], v_ch, v_cs, decoded)
-        .map_err(|e| anyhow!("native skeleton verify failed: {e:?}"))?;
-
-    Ok((encoded, prove_secs, pk, ctx))
-}
-
-fn run_probe(out_dir: Option<PathBuf>) -> Result<()> {
-    if let Some(ref dir) = out_dir {
-        std::fs::create_dir_all(dir)?;
-    }
-
-    let configs = [
-        ("b8_q22_f3", DEFAULT_LOG_BLOWUP, DEFAULT_N_QUERIES),
-        ("b9_q19_f3", ALT_LOG_BLOWUP, ALT_N_QUERIES),
-    ];
-
-    for (label, log_blowup, n_queries) in configs {
-        let cfg = PcsConfig {
-            pow_bits: DEFAULT_POW_BITS,
-            fri_config: FriConfig::new(
-                DEFAULT_LOG_LAST_LAYER_DEGREE_BOUND,
-                log_blowup,
-                n_queries,
-                DEFAULT_FOLD_STEP,
-            ),
-            min_lifting_log_size: DEFAULT_MIN_LIFTING_LOG_SIZE,
-        };
-        println!("=== Config {label} (log_blowup={log_blowup}, n_queries={n_queries}, pow_bits={DEFAULT_POW_BITS}, fold_step={DEFAULT_FOLD_STEP}, last_deg_log={DEFAULT_LOG_LAST_LAYER_DEGREE_BOUND}) ===");
-        for n_cols in [460usize, 520, 584, 650] {
-            let mut sizes = Vec::with_capacity(10);
-            let mut times = Vec::with_capacity(10);
-            for run in 0..10u64 {
-                let seed = (log_blowup as u64) << 40 | (n_cols as u64) << 16 | run;
-                let (bytes, secs, pk, ctx) = prove_skeleton_once(n_cols, cfg, seed)?;
-                sizes.push(bytes.len());
-                times.push(secs);
-                if run == 0 {
-                    if let Some(ref dir) = out_dir {
-                        let base = format!("skel_{label}_c{n_cols}");
-                        std::fs::write(dir.join(format!("{base}.proof")), &bytes)?;
-                        let mut meta = Vec::with_capacity(64);
-                        meta.extend_from_slice(&pk);
-                        meta.extend_from_slice(&ctx);
-                        std::fs::write(dir.join(format!("{base}.meta")), &meta)?;
-                    }
-                }
-            }
-            sizes.sort_unstable();
-            times.sort_by(|a, b| a.total_cmp(b));
-            let min_b = sizes[0];
-            let med_b = (sizes[4] + sizes[5]) / 2;
-            let max_b = sizes[9];
-            let med_t = (times[4] + times[5]) * 0.5;
-            let hwm_mib = read_vm_hwm_kib().map(|k| k as f64 / 1024.0).unwrap_or(0.0);
-            println!(
-                "  cols={n_cols:3} | proof bytes: min={min_b:6} median={med_b:6} max={max_b:6} | median_prove={med_t:.2}s | peak_rss={hwm_mib:.1} MiB"
-            );
-        }
-    }
+    file.write_all(payload.as_bytes())
+        .with_context(|| format!("Failed to write PQ key file at {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("Failed to flush PQ key file at {}", path.display()))?;
     Ok(())
 }
 
-/// Mirror of `stark_hidden_table::eval_public_columns` for 20-point parity test against S-two interpolation.
-fn eval_public_columns_sparse(z: CirclePoint<SecureField>) -> Vec<SecureField> {
-    let canonic = CanonicCoset::new(LOG_N_ROWS);
-    let coset = canonic.coset();
-    let v_d = coset_vanishing(coset, z);
-    let g4_y = CirclePointIndex::subgroup_gen(2).to_point().y;
-    let denom_const = -(g4_y * BaseField::from_u32_unchecked(N_ROWS as u32));
-    let scale_even = v_d * denom_const.inverse();
-    let scale_odd = -scale_even;
+fn load_and_verify_key_file(
+    path: &Path,
+) -> Result<(MlDsaKeyFile, ml_dsa_44::PublicKey, ml_dsa_44::PrivateKey, [u8; 32])> {
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("Failed to read PQ key file at {}", path.display()))?;
+    let key_file: MlDsaKeyFile = serde_json::from_str(&raw)
+        .with_context(|| format!("Invalid JSON in PQ key file at {}", path.display()))?;
 
-    let step = coset.step;
-    let mut p = coset.initial_index.to_point();
-    let one = SecureField::from(BaseField::from_u32_unchecked(1));
-    let mut denoms = Vec::with_capacity(N_ACTIVE_ROWS);
-    let mut h_ys = Vec::with_capacity(N_ACTIVE_ROWS);
-    for _ in 0..N_ACTIVE_ROWS {
-        let hx = z.x * p.x + z.y * p.y;
-        let hy = z.y * p.x - z.x * p.y;
-        denoms.push(one - hx);
-        h_ys.push(hy);
-        p = p + step;
-    }
-    let invs = batch_inverse(&denoms);
-    let mut w = Vec::with_capacity(N_ACTIVE_ROWS);
-    for r in 0..N_ACTIVE_ROWS {
-        let sc = if (r & 1) == 0 { scale_even } else { scale_odd };
-        w.push(sc * h_ys[r] * invs[r]);
-    }
-    let w4: Vec<[u32; 4]> = w
-        .iter()
-        .map(|&v| {
-            let a = v.to_m31_array();
-            [a[0].0, a[1].0, a[2].0, a[3].0]
-        })
-        .collect();
-    let reduce = |x: u64| -> BaseField {
-        let s1 = (x & (P as u64)) + (x >> 31);
-        let s2 = (s1 & (P as u64)) + (s1 >> 31);
-        let v = s2 as u32;
-        BaseField::from_u32_unchecked(if v >= P { v - P } else { v })
-    };
-    let finish = |acc: [u64; 4]| -> SecureField {
-        SecureField::from_m31_array([
-            reduce(acc[0]),
-            reduce(acc[1]),
-            reduce(acc[2]),
-            reduce(acc[3]),
-        ])
-    };
-    let mut out = vec![SecureField::zero(); N_PUBLIC_COLS];
-    let sum_range = |start: usize, end_incl: usize| -> SecureField {
-        let mut acc = [0u64; 4];
-        for r in start..=end_incl {
-            for c in 0..4 {
-                acc[c] += w4[r][c] as u64;
-            }
-        }
-        finish(acc)
-    };
-    out[0] = sum_range(0, 3);
-    out[1] = sum_range(4, 83);
-    out[2] = sum_range(20, 83);
-    out[3] = sum_range(8, 19);
-    out[4] = w[84];
-    out[5] = w[85];
-    out[6] = w[86];
-    out[7] = w[87];
-
-    let mut k_acc = [[0u64; 4]; 4];
-    let mut m_acc = [[0u64; 4]; 4];
-    let add_scaled = |acc: &mut [u64; 4], val: u32, wr: [u32; 4]| {
-        if val != 0 {
-            let v = val as u64;
-            for c in 0..4 {
-                acc[c] += v * wr[c] as u64;
-            }
-        }
-    };
-    for r in 0..=3 {
-        let a_iv = word_limbs_16(SHA512_IV[3 - r]);
-        let e_iv = word_limbs_16(SHA512_IV[7 - r]);
-        for l in 0..4 {
-            add_scaled(&mut k_acc[l], a_iv[l], w4[r]);
-            add_scaled(&mut m_acc[l], e_iv[l], w4[r]);
-        }
-    }
-    for t in 0..80 {
-        let kl = word_limbs_16(SHA512_K[t]);
-        for l in 0..4 {
-            add_scaled(&mut k_acc[l], kl[l], w4[4 + t]);
-        }
-    }
-    let pad_w4 = word_limbs_16(0x8000_0000_0000_0000u64);
-    let pad_w15 = word_limbs_16(256u64);
-    for l in 0..4 {
-        add_scaled(&mut m_acc[l], pad_w4[l], w4[8]);
-        add_scaled(&mut m_acc[l], pad_w15[l], w4[19]);
-    }
-    for idx in 0..4 {
-        let ivl = word_limbs_16(SHA512_IV[3 - idx]);
-        for l in 0..4 {
-            add_scaled(&mut k_acc[l], ivl[l], w4[84 + idx]);
-        }
-    }
-    for l in 0..4 {
-        out[8 + l] = finish(k_acc[l]);
-        out[12 + l] = finish(m_acc[l]);
+    if key_file.format != KEY_FILE_FORMAT {
+        bail!(
+            "Unsupported PQ key file format '{}'; expected '{}'",
+            key_file.format,
+            KEY_FILE_FORMAT
+        );
     }
 
-    out[PUB_IS_WIN0_START] = w[ED_START_ROW];
-    out[PUB_IS_WIN_LAST] = w[ED_START_ROW + (ED_N_WINDOWS - 1) * ED_ROWS_PER_WINDOW];
-    let mut sc_shift_acc = [0u64; 4];
-    for m in 1..16 {
-        for c in 0..4 {
-            sc_shift_acc[c] += w4[SHA512_END_ROW + m * 4 * ED_ROWS_PER_WINDOW][c] as u64;
-        }
+    let seed_vec = hex::decode(key_file.ml_dsa_seed_hex.trim())
+        .map_err(|_| anyhow!("PQ key file contains invalid hex in ml_dsa_seed_hex"))?;
+    if seed_vec.len() != 32 {
+        bail!("PQ key file ml_dsa_seed_hex must decode to 32 bytes (got {})", seed_vec.len());
     }
-    out[PUB_IS_SC_SHIFT] = finish(sc_shift_acc);
-    for p in 0..ED_ROWS_PER_WINDOW {
-        let mut acc = [0u64; 4];
-        for k in 0..ED_N_WINDOWS {
-            for c in 0..4 {
-                acc[c] += w4[ED_START_ROW + k * ED_ROWS_PER_WINDOW + p][c] as u64;
-            }
-        }
-        out[PUB_IS_MUL_PHASE_BASE + p] = finish(acc);
-    }
-    let ed_all = sum_range(ED_START_ROW, ED_END_ROW);
-    out[PUB_IS_SC_HOLD] = ed_all - out[PUB_IS_SC_SHIFT];
-    let mut nib_shift = [0u64; 4];
-    for k in 0..ED_N_WINDOWS {
-        if k % 4 != 0 {
-            for c in 0..4 {
-                nib_shift[c] += w4[ED_START_ROW + k * ED_ROWS_PER_WINDOW][c] as u64;
-            }
-        }
-    }
-    out[PUB_IS_NIB_SHIFT] = finish(nib_shift);
-    out[PUB_IS_FINAL_X_LO] = w[ROW_FINAL_X_LO];
-    out[PUB_IS_FINAL_X_HI] = w[ROW_FINAL_X_HI];
-    out[PUB_IS_FINAL_Y] = w[ROW_FINAL_Y];
+    let mut ml_dsa_seed = [0u8; 32];
+    ml_dsa_seed.copy_from_slice(&seed_vec);
 
-    let mut ta_acc = vec![[0u64; 4]; N_PUB_TABLE_HALF];
-    let mut tb_acc = vec![[0u64; 4]; N_PUB_TABLE_HALF];
-    for k in 0..ED_N_WINDOWS {
-        let base = ED_START_ROW + k * ED_ROWS_PER_WINDOW;
-        let w_r0 = w4[base];
-        let w_r2 = w4[base + 2];
-        let w_r4 = w4[base + 4];
-        for j in 0..TABLE_N_MULTIPLES {
-            let pt_off = (k * TABLE_N_MULTIPLES + j) * TABLE_POINT_BYTES;
-            let ymx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
-            let ypx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
-            let t2d = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
-            let col_base = j * N_LIMBS_FQ;
-            for l in 0..N_LIMBS_FQ {
-                let a = &mut ta_acc[col_base + l];
-                let b = &mut tb_acc[col_base + l];
-                let vt = (t2d[l] + 16) as u64;
-                let vm = (ymx[l] + 16) as u64;
-                let vp = (ypx[l] + 16) as u64;
-                for c in 0..4 {
-                    a[c] += vt * w_r0[c] as u64 + vm * w_r2[c] as u64 + vp * w_r4[c] as u64;
-                    b[c] += vp * w_r2[c] as u64 + vm * w_r4[c] as u64;
+    let expected_hash_vec = hex::decode(key_file.ml_dsa_pubkey_hash_hex.trim())
+        .map_err(|_| anyhow!("PQ key file contains invalid hex in ml_dsa_pubkey_hash_hex"))?;
+    if expected_hash_vec.len() != 32 {
+        bail!(
+            "PQ key file ml_dsa_pubkey_hash_hex must decode to 32 bytes (got {})",
+            expected_hash_vec.len()
+        );
+    }
+
+    let (pk_obj, sk_obj) = ml_dsa_44::KG::keygen_from_seed(&ml_dsa_seed);
+    let pk_bytes = pk_obj.clone().into_bytes();
+    let derived_hash = hash_ml_dsa_pubkey(&pk_bytes);
+    if derived_hash.as_slice() != expected_hash_vec.as_slice() {
+        bail!(
+            "PQ key file integrity check failed: derived ML-DSA-44 public key hash ({}) does not match ml_dsa_pubkey_hash_hex ({})",
+            hex::encode(derived_hash),
+            key_file.ml_dsa_pubkey_hash_hex.trim()
+        );
+    }
+
+    let ed25519_pubkey = decode_stellar_g_address(&key_file.stellar_g_address)
+        .map_err(|e| anyhow!("Invalid stellar_g_address in PQ key file: {e}"))?;
+
+    Ok((key_file, pk_obj, sk_obj, ed25519_pubkey))
+}
+
+pub(crate) fn run_prove_request(req: ProverRequest) -> Result<StarkHiddenRecoveryBundle> {
+    if req.network_passphrase.contains("Public Global Stellar Network") {
+        bail!(
+            "REFUSED: Stellar Mainnet passphrase detected. This scalar-hiding STARK path has no formal ZK proof or independent review and is strictly for disposable Testnet accounts."
+        );
+    }
+
+    let seed = parse_seed_input(&req.seed)?;
+    let network_id = stellar_network_id(&req.network_passphrase);
+    let registry_id = stellar_registry_id(&req.registry_address);
+
+    // Derive ML-DSA-44 keypair (load existing or generate fresh + save BEFORE proving)
+    let pq_key_path = Path::new(&req.pq_key_path);
+    let (ml_dsa_pk_obj, ml_dsa_sk_obj, ml_dsa_pk_bytes, ml_dsa_pubkey_hash, existing_key_g) =
+        if req.use_existing_pq_key {
+            let (kf, pk_obj, sk_obj, _ed_pk) = load_and_verify_key_file(pq_key_path)?;
+            let pk_bytes = pk_obj.clone().into_bytes();
+            let pk_hash = hash_ml_dsa_pubkey(&pk_bytes);
+            (pk_obj, sk_obj, pk_bytes, pk_hash, Some(kf.stellar_g_address))
+        } else {
+            let mut ml_dsa_seed = [0u8; 32];
+            if let Some(hex_seed) = &req.ml_dsa_keygen_seed_hex {
+                let decoded = hex::decode(hex_seed.trim())
+                    .map_err(|_| anyhow!("ml_dsa_keygen_seed_hex must be 64 hex chars"))?;
+                if decoded.len() != 32 {
+                    bail!("ml_dsa_keygen_seed_hex must decode to 32 bytes");
                 }
+                ml_dsa_seed.copy_from_slice(&decoded);
+            } else {
+                fill_os_random(&mut ml_dsa_seed)?;
             }
+            let (pk_obj, sk_obj) = ml_dsa_44::KG::keygen_from_seed(&ml_dsa_seed);
+            let pk_bytes = pk_obj.clone().into_bytes();
+            let pk_hash = hash_ml_dsa_pubkey(&pk_bytes);
+
+            let input_tmp = RecoveryGuestInput {
+                seed,
+                ml_dsa_pubkey_hash: pk_hash,
+                network_id,
+                registry_id,
+                nonce: req.nonce,
+            };
+            let journal_tmp = compute_recovery_journal(&input_tmp);
+            let key_file = MlDsaKeyFile {
+                format: KEY_FILE_FORMAT.to_string(),
+                ml_dsa_seed_hex: hex::encode(ml_dsa_seed),
+                ml_dsa_pubkey_hash_hex: hex::encode(pk_hash),
+                stellar_g_address: journal_tmp.g_address_str().to_string(),
+                registry_address: req.registry_address.clone(),
+                network_passphrase: req.network_passphrase.clone(),
+                nonce: req.nonce,
+                warning: KEY_FILE_WARNING.to_string(),
+            };
+            save_key_file(pq_key_path, &key_file)?;
+            eprintln!("Saved secret ML-DSA-44 key file to {}", pq_key_path.display());
+            (pk_obj, sk_obj, pk_bytes, pk_hash, None)
+        };
+
+    let input = RecoveryGuestInput {
+        seed,
+        ml_dsa_pubkey_hash,
+        network_id,
+        registry_id,
+        nonce: req.nonce,
+    };
+    let journal = compute_recovery_journal(&input);
+    let journal_bytes = journal.to_bytes();
+    let journal_digest = journal.digest();
+
+    if let Some(key_g) = existing_key_g {
+        if key_g != journal.g_address_str() {
+            bail!(
+                "Existing PQ key file is for {}, but provided seed derives {}",
+                key_g,
+                journal.g_address_str()
+            );
         }
     }
-    let sixteen = BaseField::from_u32_unchecked(16);
-    let tb_bias = (out[PUB_IS_MUL_PHASE_BASE + 2] + out[PUB_IS_MUL_PHASE_BASE + 4]) * sixteen;
-    let ta_bias = tb_bias + out[PUB_IS_MUL_PHASE_BASE] * sixteen;
-    for idx in 0..N_PUB_TABLE_HALF {
-        out[PUB_TA_BASE + idx] = finish(ta_acc[idx]) - ta_bias;
-        out[PUB_TB_BASE + idx] = finish(tb_acc[idx]) - tb_bias;
+
+    // Sign canonical 196-byte journal under FIPS 204 context ML_DSA_44_CONTEXT
+    let mut sign_rnd = [0u8; 32];
+    fill_os_random(&mut sign_rnd)?;
+    let ml_dsa_sig = ml_dsa_sk_obj
+        .try_sign_with_seed(&sign_rnd, &journal_bytes, ML_DSA_44_CONTEXT)
+        .map_err(|e| anyhow!("ML-DSA-44 challenge signing failed: {e}"))?;
+    if !ml_dsa_pk_obj.verify(&journal_bytes, &ml_dsa_sig, ML_DSA_44_CONTEXT) {
+        bail!("Local ML-DSA-44 challenge signature self-verification failed");
     }
-    out
+
+    // Sign sample post-recovery action for `verify_bound_signature`
+    let post_action_msg = format!(
+        "stellar-pq-recovery:verify-bound-control:{}:nonce={}",
+        journal.g_address_str(),
+        req.nonce
+    );
+    let post_action_ctx = DEFAULT_ACTION_CONTEXT.as_bytes();
+    let mut action_rnd = [0u8; 32];
+    fill_os_random(&mut action_rnd)?;
+    let post_action_sig = ml_dsa_sk_obj
+        .try_sign_with_seed(&action_rnd, post_action_msg.as_bytes(), post_action_ctx)
+        .map_err(|e| anyhow!("ML-DSA-44 post-action signing failed: {e}"))?;
+    if !ml_dsa_pk_obj.verify(post_action_msg.as_bytes(), &post_action_sig, post_action_ctx) {
+        bail!("Local ML-DSA-44 post-action signature self-verification failed");
+    }
+
+    // Generate blinded scalar-hiding S-two Circle STARK proof (mandatory OS CSPRNG blinding)
+    let public_polys = precompute_public_polys();
+    let (trace, trace_pk) = generate_trace(&seed, true);
+    if trace_pk != journal.ed25519_pubkey {
+        bail!("Internal mismatch: trace pubkey != journal Ed25519 pubkey");
+    }
+    let cfg = pinned_pcs_config_v2();
+    let (_proof, proof_bytes, stark_secs) = prove_hidden_trace(
+        &trace,
+        &journal.ed25519_pubkey,
+        &journal_digest,
+        cfg,
+        ConstraintMask::ALL,
+        &public_polys,
+    )?;
+    let verify_ms = verify_hidden_proof_bytes(
+        &proof_bytes,
+        &journal.ed25519_pubkey,
+        &journal_digest,
+        cfg,
+        &public_polys,
+    )?;
+
+    eprintln!(
+        "[STARK-HIDDEN] G={} proof_system={} proof_bytes={} prove_secs={:.3} verify_native_ms={:.2}",
+        journal.g_address_str(),
+        PROOF_SYSTEM_ID,
+        proof_bytes.len(),
+        stark_secs,
+        verify_ms
+    );
+
+    Ok(StarkHiddenRecoveryBundle {
+        proof_system: PROOF_SYSTEM_ID.to_string(),
+        stellar_g_address: journal.g_address_str().to_string(),
+        ed25519_pubkey_hex: hex::encode(journal.ed25519_pubkey),
+        ml_dsa_pubkey_hex: hex::encode(ml_dsa_pk_bytes),
+        ml_dsa_pubkey_hash_hex: hex::encode(ml_dsa_pubkey_hash),
+        ml_dsa_signature_hex: hex::encode(ml_dsa_sig),
+        ml_dsa_context_hex: hex::encode(ML_DSA_44_CONTEXT),
+        post_action_msg_hex: hex::encode(post_action_msg.as_bytes()),
+        post_action_ctx_hex: hex::encode(post_action_ctx),
+        post_action_sig_hex: hex::encode(post_action_sig),
+        proof_hex: hex::encode(&proof_bytes),
+        journal_hex: hex::encode(journal_bytes),
+        journal_digest_hex: hex::encode(journal_digest),
+        registry_address: req.registry_address,
+        registry_id_hex: hex::encode(registry_id),
+        network_passphrase: req.network_passphrase,
+        network_id_hex: hex::encode(network_id),
+        nonce: req.nonce,
+        benchmarks: StarkHiddenBenchmarks {
+            stark_time_secs: stark_secs,
+            verify_native_ms: verify_ms,
+            proof_bytes: proof_bytes.len(),
+        },
+    })
+}
+
+/// Generate real Gate 3 test fixtures (10 random honest proofs + forged proofs with a disabled
+/// constraint group + deterministic nonce-0/1 proofs) for `stark/hidden/recovery` WASM tests.
+fn generate_step5_fixtures(out_dir: &Path, registry_address: &str) -> Result<()> {
+    use rand::rngs::StdRng;
+    use rand::{RngCore, SeedableRng};
+
+    std::fs::create_dir_all(out_dir)?;
+    let public_polys = precompute_public_polys();
+    let cfg = pinned_pcs_config_v2();
+    let network_passphrase = "Test SDF Network ; September 2015";
+    let network_id = stellar_network_id(network_passphrase);
+    let registry_id = stellar_registry_id(registry_address);
+
+    // 1. 10 real proofs from 10 random seeds (for Gate 3 10-proof WASM benchmark)
+    let mut rng = StdRng::from_os_rng();
+    for i in 0..10usize {
+        let mut seed = [0u8; 32];
+        rng.fill_bytes(&mut seed);
+        let mut ml_seed = [0u8; 32];
+        rng.fill_bytes(&mut ml_seed);
+        let (ml_pk, ml_sk) = ml_dsa_44::KG::keygen_from_seed(&ml_seed);
+        let ml_pk_bytes = ml_pk.clone().into_bytes();
+        let ml_pk_hash = hash_ml_dsa_pubkey(&ml_pk_bytes);
+
+        let input = RecoveryGuestInput {
+            seed,
+            ml_dsa_pubkey_hash: ml_pk_hash,
+            network_id,
+            registry_id,
+            nonce: 0,
+        };
+        let journal = compute_recovery_journal(&input);
+        let journal_bytes = journal.to_bytes();
+        let journal_digest = journal.digest();
+
+        let mut sign_rnd = [0u8; 32];
+        fill_os_random(&mut sign_rnd)?;
+        let ml_sig = ml_sk
+            .try_sign_with_seed(&sign_rnd, &journal_bytes, ML_DSA_44_CONTEXT)
+            .map_err(|e| anyhow!("ML-DSA sign failed: {e}"))?;
+
+        let post_msg = format!(
+            "stellar-pq-recovery:verify-bound-control:{}:nonce=0",
+            journal.g_address_str()
+        );
+        let mut action_rnd = [0u8; 32];
+        fill_os_random(&mut action_rnd)?;
+        let post_sig = ml_sk
+            .try_sign_with_seed(&action_rnd, post_msg.as_bytes(), DEFAULT_ACTION_CONTEXT.as_bytes())
+            .map_err(|e| anyhow!("ML-DSA post-action sign failed: {e}"))?;
+
+        let (trace, pk) = generate_trace(&seed, true);
+        assert_eq!(pk, journal.ed25519_pubkey);
+        let (_proof, proof_bytes, prove_secs) = prove_hidden_trace(
+            &trace,
+            &pk,
+            &journal_digest,
+            cfg,
+            ConstraintMask::ALL,
+            &public_polys,
+        )?;
+        let verif_ms = verify_hidden_proof_bytes(&proof_bytes, &pk, &journal_digest, cfg, &public_polys)?;
+
+        let bundle = StarkHiddenRecoveryBundle {
+            proof_system: PROOF_SYSTEM_ID.to_string(),
+            stellar_g_address: journal.g_address_str().to_string(),
+            ed25519_pubkey_hex: hex::encode(journal.ed25519_pubkey),
+            ml_dsa_pubkey_hex: hex::encode(ml_pk_bytes),
+            ml_dsa_pubkey_hash_hex: hex::encode(ml_pk_hash),
+            ml_dsa_signature_hex: hex::encode(ml_sig),
+            ml_dsa_context_hex: hex::encode(ML_DSA_44_CONTEXT),
+            post_action_msg_hex: hex::encode(post_msg.as_bytes()),
+            post_action_ctx_hex: hex::encode(DEFAULT_ACTION_CONTEXT.as_bytes()),
+            post_action_sig_hex: hex::encode(post_sig),
+            proof_hex: hex::encode(&proof_bytes),
+            journal_hex: hex::encode(journal_bytes),
+            journal_digest_hex: hex::encode(journal_digest),
+            registry_address: registry_address.to_string(),
+            registry_id_hex: hex::encode(registry_id),
+            network_passphrase: network_passphrase.to_string(),
+            network_id_hex: hex::encode(network_id),
+            nonce: 0,
+            benchmarks: StarkHiddenBenchmarks {
+                stark_time_secs: prove_secs,
+                verify_native_ms: verif_ms,
+                proof_bytes: proof_bytes.len(),
+            },
+        };
+        std::fs::write(
+            out_dir.join(format!("honest_{i}.json")),
+            serde_json::to_string(&bundle)?,
+        )?;
+
+        // Also generate a nonce=1 bundle for seed 0 (re-binding test!)
+        if i == 0 {
+            let mut ml_seed1 = [0u8; 32];
+            rng.fill_bytes(&mut ml_seed1);
+            let (ml_pk1, ml_sk1) = ml_dsa_44::KG::keygen_from_seed(&ml_seed1);
+            let ml_pk1_bytes = ml_pk1.clone().into_bytes();
+            let ml_pk1_hash = hash_ml_dsa_pubkey(&ml_pk1_bytes);
+            let input1 = RecoveryGuestInput {
+                seed,
+                ml_dsa_pubkey_hash: ml_pk1_hash,
+                network_id,
+                registry_id,
+                nonce: 1,
+            };
+            let j1 = compute_recovery_journal(&input1);
+            let j1_bytes = j1.to_bytes();
+            let j1_digest = j1.digest();
+            let mut sr1 = [0u8; 32];
+            fill_os_random(&mut sr1)?;
+            let sig1 = ml_sk1
+                .try_sign_with_seed(&sr1, &j1_bytes, ML_DSA_44_CONTEXT)
+                .map_err(|e| anyhow!("ML-DSA sign failed: {e}"))?;
+            let pm1 = format!(
+                "stellar-pq-recovery:verify-bound-control:{}:nonce=1",
+                j1.g_address_str()
+            );
+            let mut ar1 = [0u8; 32];
+            fill_os_random(&mut ar1)?;
+            let ps1 = ml_sk1
+                .try_sign_with_seed(&ar1, pm1.as_bytes(), DEFAULT_ACTION_CONTEXT.as_bytes())
+                .map_err(|e| anyhow!("ML-DSA post-action sign failed: {e}"))?;
+            let (tr1, pk1) = generate_trace(&seed, true);
+            let (_p1, pb1, t1) =
+                prove_hidden_trace(&tr1, &pk1, &j1_digest, cfg, ConstraintMask::ALL, &public_polys)?;
+            let v1 = verify_hidden_proof_bytes(&pb1, &pk1, &j1_digest, cfg, &public_polys)?;
+            let b1 = StarkHiddenRecoveryBundle {
+                proof_system: PROOF_SYSTEM_ID.to_string(),
+                stellar_g_address: j1.g_address_str().to_string(),
+                ed25519_pubkey_hex: hex::encode(j1.ed25519_pubkey),
+                ml_dsa_pubkey_hex: hex::encode(ml_pk1_bytes),
+                ml_dsa_pubkey_hash_hex: hex::encode(ml_pk1_hash),
+                ml_dsa_signature_hex: hex::encode(sig1),
+                ml_dsa_context_hex: hex::encode(ML_DSA_44_CONTEXT),
+                post_action_msg_hex: hex::encode(pm1.as_bytes()),
+                post_action_ctx_hex: hex::encode(DEFAULT_ACTION_CONTEXT.as_bytes()),
+                post_action_sig_hex: hex::encode(ps1),
+                proof_hex: hex::encode(&pb1),
+                journal_hex: hex::encode(j1_bytes),
+                journal_digest_hex: hex::encode(j1_digest),
+                registry_address: registry_address.to_string(),
+                registry_id_hex: hex::encode(registry_id),
+                network_passphrase: network_passphrase.to_string(),
+                network_id_hex: hex::encode(network_id),
+                nonce: 1,
+                benchmarks: StarkHiddenBenchmarks {
+                    stark_time_secs: t1,
+                    verify_native_ms: v1,
+                    proof_bytes: pb1.len(),
+                },
+            };
+            std::fs::write(out_dir.join("honest_0_nonce1.json"), serde_json::to_string(&b1)?)?;
+        }
+        eprintln!("[FIXTURE] honest_{i}.json -> {} B ({prove_secs:.2}s)", proof_bytes.len());
+    }
+
+    // 2. Forged proofs from Step 3 (generated with a single disabled constraint group) -> MUST FAIL full verifier!
+    let rfc_seed: [u8; 32] =
+        hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+            .unwrap()
+            .try_into()
+            .unwrap();
+    let forged_cases: [(&str, &str); 3] = [
+        ("forged_flipped_sign", "final_canon"),
+        ("forged_changed_pad", "sha_pad"),
+        ("forged_wrong_digit_sign", "digit_recode"),
+    ];
+    for (fname, disabled_group) in forged_cases {
+        let (mut trace, mut pk) = generate_trace(&rfc_seed, true);
+        match fname {
+            "forged_flipped_sign" => {
+                pk[31] ^= 0x80;
+            }
+            "forged_changed_pad" => {
+                let mut w = [0u64; 80];
+                for i in 0..4 {
+                    w[i] = u64::from_be_bytes(rfc_seed[i * 8..(i + 1) * 8].try_into().unwrap());
+                }
+                w[4] = 0x8000_0000_0000_0000u64;
+                w[5] = 1u64; // corrupted padding word
+                w[15] = 256u64;
+                let (mut t, p) = crate::trace_gen::generate_trace_from_sha_inputs(
+                    stark_hidden_air::sha512_consts::SHA512_IV,
+                    &mut w,
+                    true,
+                );
+                crate::trace_gen::apply_blinding(&mut t);
+                trace = t;
+                pk = p;
+            }
+            "forged_wrong_digit_sign" => {
+                // Swap pos <-> neg on window 1 row 100 (violates digit_recode, passes without it)
+                // Simpler: mutate dc_next on row 100 and prove without digit_recode
+                trace[stark_hidden_air::params::COL_DC][100] ^= 1;
+            }
+            _ => unreachable!(),
+        }
+        let ctx = *b"dormouse-forged-fixture-test-v02";
+        let weak_mask = ConstraintMask::without(disabled_group);
+        let (_fp, fbytes, _) =
+            prove_hidden_trace(&trace, &pk, &ctx, cfg, weak_mask, &public_polys)?;
+        assert!(
+            verify_hidden_proof_bytes(&fbytes, &pk, &ctx, cfg, &public_polys).is_err(),
+            "forged proof {fname} MUST fail full verifier!"
+        );
+        let obj = serde_json::json!({
+            "name": fname,
+            "disabled_group": disabled_group,
+            "ed25519_pubkey_hex": hex::encode(pk),
+            "context_hex": hex::encode(ctx),
+            "proof_hex": hex::encode(&fbytes),
+        });
+        std::fs::write(out_dir.join(format!("{fname}.json")), serde_json::to_string(&obj)?)?;
+        eprintln!("[FIXTURE] {fname}.json (disabled={disabled_group}) -> {} B (rejected by full verifier)", fbytes.len());
+    }
+
+    Ok(())
 }
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if let Some(pos) = args.iter().position(|a| a == "--probe") {
-        let out_dir = args.get(pos + 1).map(PathBuf::from);
-        return run_probe(out_dir);
+    if args.iter().any(|a| a == "--print-config") {
+        println!("PROOF_SYSTEM={PROOF_SYSTEM_ID}");
+        println!(
+            "DOMAIN_TAG={}",
+            std::str::from_utf8(&DOMAIN_TAG_V2).expect("ASCII domain tag")
+        );
+        println!("CIRCUIT_CONSTANTS_DIGEST={}", hex::encode(CIRCUIT_CONSTANTS_DIGEST));
+        return Ok(());
     }
-    eprintln!("Usage: dormouse-stark-hidden-prover --probe [out_dir]");
+    if let Some(pos) = args.iter().position(|a| a == "--gen-step5-fixtures") {
+        let out_dir = PathBuf::from(
+            args.get(pos + 1)
+                .ok_or_else(|| anyhow!("--gen-step5-fixtures requires <out_dir> <registry_addr>"))?,
+        );
+        let reg_addr = args
+            .get(pos + 2)
+            .ok_or_else(|| anyhow!("--gen-step5-fixtures requires <out_dir> <registry_addr>"))?;
+        return generate_step5_fixtures(&out_dir, reg_addr);
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        eprintln!(
+            "Usage: dormouse-stark-hidden-prover [--print-config]\n\
+             Reads JSON request from stdin (NEVER pass seeds via CLI args).\n\
+             Output bundle contains NO scalar_hex and NO secret fields.\n\
+             NOTE: Hiding is empirically tested (B.1-B.5), with no formal ZK proof or independent review.\n\
+             Strictly for disposable Testnet accounts."
+        );
+        return Ok(());
+    }
+
+    let mut stdin_buf = String::new();
+    std::io::stdin()
+        .read_to_string(&mut stdin_buf)
+        .context("Failed to read JSON request from stdin")?;
+    let req: ProverRequest =
+        serde_json::from_str(&stdin_buf).context("Invalid JSON request on stdin")?;
+    let out_path = req.out_path.clone();
+
+    let bundle = run_prove_request(req)?;
+    let out_json = format!("{}\n", serde_json::to_string_pretty(&bundle)?);
+
+    match out_path.as_deref() {
+        Some(p) if !p.is_empty() && p != "-" => {
+            if let Some(parent) = Path::new(p).parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
+            std::fs::write(p, out_json.as_bytes())
+                .with_context(|| format!("Failed to write recovery bundle to {p}"))?;
+            eprintln!("Wrote public scalar-hiding STARK recovery bundle to {p}");
+        }
+        _ => {
+            std::io::stdout().write_all(out_json.as_bytes())?;
+            std::io::stdout().flush()?;
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use stark_hidden_air::generate_public_columns_natural;
+    use stark_hidden_air::params::N_PUBLIC_COLS;
+    use stwo::core::channel::{Channel, Keccak256Channel};
+    use stwo::core::circle::CirclePoint;
+    use stwo::core::fields::qm31::SecureField;
+
+    use crate::air_component::{eval_public_columns_sparse, natural_cols_to_circle_evals};
 
     #[test]
     fn test_sparse_lagrange_matches_stwo_interpolation_20_random_points() {
         let pub_cols = generate_public_columns_natural();
         assert_eq!(pub_cols.len(), N_PUBLIC_COLS);
-        let polys: Vec<_> = natural_cols_to_circle_evals(&pub_cols)
-            .into_iter()
-            .map(|e| e.interpolate())
-            .collect();
+
+        let evals = natural_cols_to_circle_evals(&pub_cols);
+        let polys: Vec<_> = evals.into_iter().map(|e| e.interpolate()).collect();
 
         let mut ch = Keccak256Channel::default();
-        ch.mix_u32s(&[0x5EED, 0x2026, 0x1024]);
+        ch.mix_u32s(&[0xD04A_0002u32, 0xCAFE_BABEu32]);
         for pt_idx in 0..20 {
             let z = CirclePoint::<SecureField>::get_random_point(&mut ch);
             let sparse = eval_public_columns_sparse(z);
             assert_eq!(sparse.len(), N_PUBLIC_COLS);
             for c in 0..N_PUBLIC_COLS {
-                let expected = polys[c].eval_at_point(z);
+                let stwo_val = polys[c].eval_at_point(z);
                 assert_eq!(
-                    sparse[c], expected,
-                    "Lagrange mismatch at point {pt_idx}, public col {c}"
+                    sparse[c], stwo_val,
+                    "sparse Lagrange mismatch at point #{pt_idx}, public col #{c}"
                 );
             }
         }

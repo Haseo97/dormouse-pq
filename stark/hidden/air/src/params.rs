@@ -6,6 +6,18 @@ pub const N_ROWS: usize = 1 << LOG_N_ROWS; // 1024
 /// Fixed 32-byte domain tag for the scalar-hiding STARK recovery path (v0002).
 pub const DOMAIN_TAG_V2: [u8; 32] = *b"dormouse-pq/stark-recovery/v0002";
 
+/// Pinned SHA-256 digest of all circuit constants:
+/// `SHA-256("dormouse-pq/stark-recovery/v0002/constants" || SHA-256(ed25519_table.bin) ||
+///          SHA512_IV (64B BE) || SHA512_K (640B BE) || LOG_N_ROWS (u32 LE) ||
+///          N_TRACE_COLS (u32 LE) || N_PUBLIC_COLS (u32 LE) || N_CONSTRAINTS (u32 LE))`.
+/// Verified by unit test in `stark-hidden-air`.
+pub const CIRCUIT_CONSTANTS_DIGEST: [u8; 32] = [
+    0x41, 0x30, 0xe2, 0x55, 0xc3, 0xd2, 0x29, 0xd6,
+    0x9b, 0xbb, 0x3d, 0xac, 0x7b, 0xbf, 0xe3, 0xbd,
+    0xa7, 0x03, 0xa4, 0x69, 0x77, 0x45, 0x57, 0x71,
+    0x49, 0x6c, 0x44, 0xb3, 0x7e, 0x95, 0x65, 0xda,
+];
+
 /// Primary PCS configuration: log_blowup = 8, n_queries = 22, pow_bits = 16, fold_step = 3,
 /// log_last_layer_degree_bound = 1 (gives folds 3, 3, 3 on 1024 rows -> 1 first layer + 2 inner layers).
 pub const DEFAULT_LOG_BLOWUP: u32 = 8;

@@ -7,11 +7,17 @@ pub mod params;
 pub mod sha512_consts;
 pub mod table_data;
 
+#[cfg(feature = "table-data")]
 use alloc::vec;
+#[cfg(feature = "table-data")]
 use alloc::vec::Vec;
 
+use params::M31_P;
+#[cfg(feature = "table-data")]
 use params::*;
+#[cfg(feature = "table-data")]
 use sha512_consts::{SHA512_IV, SHA512_K, word_limbs_16};
+#[cfg(feature = "table-data")]
 use table_data::{BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5_balanced};
 
 #[inline]
@@ -25,6 +31,7 @@ pub const fn i8_to_m31(v: i8) -> u32 {
 
 /// Generates all `N_PUBLIC_COLS` (852) public columns in natural row order `0..1024`.
 /// Used by the prover/tests to verify exact parity with `stark-hidden-table`'s sparse Lagrange sum.
+#[cfg(feature = "table-data")]
 pub fn generate_public_columns_natural() -> Vec<Vec<u32>> {
     let mut cols = vec![vec![0u32; N_ROWS]; N_PUBLIC_COLS];
 
@@ -138,6 +145,33 @@ mod tests {
     use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
     use curve25519_dalek::scalar::Scalar;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn test_circuit_constants_digest() {
+        let table_digest: [u8; 32] = Sha256::digest(BASEPOINT_TABLE).into();
+        assert_eq!(table_digest, table_data::BASEPOINT_TABLE_SHA256);
+
+        let mut h = Sha256::new();
+        h.update(b"dormouse-pq/stark-recovery/v0002/constants");
+        h.update(&table_digest);
+        for &w in &SHA512_IV {
+            h.update(&w.to_be_bytes());
+        }
+        for &w in &SHA512_K {
+            h.update(&w.to_be_bytes());
+        }
+        h.update(&LOG_N_ROWS.to_le_bytes());
+        h.update(&(N_TRACE_COLS as u32).to_le_bytes());
+        h.update(&(N_PUBLIC_COLS as u32).to_le_bytes());
+        h.update(&(constraints::N_CONSTRAINTS as u32).to_le_bytes());
+        let got: [u8; 32] = h.finalize().into();
+        assert_eq!(
+            got,
+            CIRCUIT_CONSTANTS_DIGEST,
+            "CIRCUIT_CONSTANTS_DIGEST mismatch: computed = {:02x?}",
+            got
+        );
+    }
 
     #[test]
     fn test_basepoint_table_sha256_balanced_and_matches_curve25519_dalek() {

@@ -5,7 +5,8 @@ edition = "2024"
 description = "Dormouse scalar-hiding Circle STARK shared AIR constants, table data, and compact codec (no_std)"
 
 [features]
-default = []
+default = ["table-data"]
+table-data = []
 std = []
 
 [dependencies]
