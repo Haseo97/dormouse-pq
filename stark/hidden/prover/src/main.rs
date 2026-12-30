@@ -1,6 +1,10 @@
 //! Dormouse scalar-hiding Circle STARK prover (Step 2 cost probe + table Lagrange check).
 
 mod compact;
+mod trace_gen;
+
+#[cfg(test)]
+mod circuit_tests;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -12,7 +16,7 @@ use rand::{Rng, SeedableRng};
 use stark_hidden_air::params::*;
 use stark_hidden_air::sha512_consts::{SHA512_IV, SHA512_K, word_limbs_16};
 use stark_hidden_air::table_data::{
-    BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5,
+    BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5_balanced,
 };
 use stwo::core::ColumnVec;
 use stwo::core::air::Component;
@@ -21,7 +25,7 @@ use stwo::core::circle::{CirclePoint, CirclePointIndex};
 use stwo::core::constraints::coset_vanishing;
 use stwo::core::fields::m31::{BaseField, P};
 use stwo::core::fields::qm31::SecureField;
-use stwo::core::fields::{FieldExpOps, batch_inverse};
+use stwo::core::fields::batch_inverse;
 use stwo::core::fri::FriConfig;
 use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig};
 use stwo::core::poly::circle::CanonicCoset;
@@ -373,13 +377,13 @@ fn eval_public_columns_sparse(z: CirclePoint<SecureField>) -> Vec<SecureField> {
 
     out[PUB_IS_WIN0_START] = w[ED_START_ROW];
     out[PUB_IS_WIN_LAST] = w[ED_START_ROW + (ED_N_WINDOWS - 1) * ED_ROWS_PER_WINDOW];
-    let mut nib_load = [0u64; 4];
-    for m in 0..16 {
+    let mut sc_shift_acc = [0u64; 4];
+    for m in 1..16 {
         for c in 0..4 {
-            nib_load[c] += w4[ED_START_ROW + (m * 4) * ED_ROWS_PER_WINDOW][c] as u64;
+            sc_shift_acc[c] += w4[SHA512_END_ROW + m * 4 * ED_ROWS_PER_WINDOW][c] as u64;
         }
     }
-    out[PUB_IS_NIBBLE_LOAD] = finish(nib_load);
+    out[PUB_IS_SC_SHIFT] = finish(sc_shift_acc);
     for p in 0..ED_ROWS_PER_WINDOW {
         let mut acc = [0u64; 4];
         for k in 0..ED_N_WINDOWS {
@@ -389,17 +393,8 @@ fn eval_public_columns_sparse(z: CirclePoint<SecureField>) -> Vec<SecureField> {
         }
         out[PUB_IS_MUL_PHASE_BASE + p] = finish(acc);
     }
-    let mut sc_hold = [0u64; 4];
-    for r in 85..ED_FINAL_CHECK_ROW {
-        let is_shift =
-            r > ED_START_ROW && (r - ED_START_ROW) % (4 * ED_ROWS_PER_WINDOW) == 0;
-        if !is_shift {
-            for c in 0..4 {
-                sc_hold[c] += w4[r][c] as u64;
-            }
-        }
-    }
-    out[PUB_IS_SC_HOLD] = finish(sc_hold);
+    let ed_all = sum_range(ED_START_ROW, ED_END_ROW);
+    out[PUB_IS_SC_HOLD] = ed_all - out[PUB_IS_SC_SHIFT];
     let mut nib_shift = [0u64; 4];
     for k in 0..ED_N_WINDOWS {
         if k % 4 != 0 {
@@ -409,7 +404,9 @@ fn eval_public_columns_sparse(z: CirclePoint<SecureField>) -> Vec<SecureField> {
         }
     }
     out[PUB_IS_NIB_SHIFT] = finish(nib_shift);
-    out[PUB_IS_FINAL_CHECK] = w[ED_FINAL_CHECK_ROW];
+    out[PUB_IS_FINAL_X_LO] = w[ROW_FINAL_X_LO];
+    out[PUB_IS_FINAL_X_HI] = w[ROW_FINAL_X_HI];
+    out[PUB_IS_FINAL_Y] = w[ROW_FINAL_Y];
 
     let mut ta_acc = vec![[0u64; 4]; N_PUB_TABLE_HALF];
     let mut tb_acc = vec![[0u64; 4]; N_PUB_TABLE_HALF];
@@ -420,16 +417,16 @@ fn eval_public_columns_sparse(z: CirclePoint<SecureField>) -> Vec<SecureField> {
         let w_r4 = w4[base + 4];
         for j in 0..TABLE_N_MULTIPLES {
             let pt_off = (k * TABLE_N_MULTIPLES + j) * TABLE_POINT_BYTES;
-            let ymx = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
-            let ypx = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
-            let t2d = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
+            let ymx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
+            let ypx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
+            let t2d = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
             let col_base = j * N_LIMBS_FQ;
             for l in 0..N_LIMBS_FQ {
                 let a = &mut ta_acc[col_base + l];
                 let b = &mut tb_acc[col_base + l];
-                let vt = t2d[l] as u64;
-                let vm = ymx[l] as u64;
-                let vp = ypx[l] as u64;
+                let vt = (t2d[l] + 16) as u64;
+                let vm = (ymx[l] + 16) as u64;
+                let vp = (ypx[l] + 16) as u64;
                 for c in 0..4 {
                     a[c] += vt * w_r0[c] as u64 + vm * w_r2[c] as u64 + vp * w_r4[c] as u64;
                     b[c] += vp * w_r2[c] as u64 + vm * w_r4[c] as u64;
@@ -437,9 +434,12 @@ fn eval_public_columns_sparse(z: CirclePoint<SecureField>) -> Vec<SecureField> {
             }
         }
     }
+    let sixteen = BaseField::from_u32_unchecked(16);
+    let tb_bias = (out[PUB_IS_MUL_PHASE_BASE + 2] + out[PUB_IS_MUL_PHASE_BASE + 4]) * sixteen;
+    let ta_bias = tb_bias + out[PUB_IS_MUL_PHASE_BASE] * sixteen;
     for idx in 0..N_PUB_TABLE_HALF {
-        out[PUB_TA_BASE + idx] = finish(ta_acc[idx]);
-        out[PUB_TB_BASE + idx] = finish(tb_acc[idx]);
+        out[PUB_TA_BASE + idx] = finish(ta_acc[idx]) - ta_bias;
+        out[PUB_TB_BASE + idx] = finish(tb_acc[idx]) - tb_bias;
     }
     out
 }

@@ -1,6 +1,8 @@
 #![no_std]
 extern crate alloc;
 
+pub mod bounds;
+pub mod constraints;
 pub mod params;
 pub mod sha512_consts;
 pub mod table_data;
@@ -10,9 +12,18 @@ use alloc::vec::Vec;
 
 use params::*;
 use sha512_consts::{SHA512_IV, SHA512_K, word_limbs_16};
-use table_data::{BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5};
+use table_data::{BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5_balanced};
 
-/// Generates all `N_PUBLIC_COLS` (850) public columns in natural row order `0..1024`.
+#[inline]
+pub const fn i8_to_m31(v: i8) -> u32 {
+    if v >= 0 {
+        v as u32
+    } else {
+        M31_P - ((-v) as u32)
+    }
+}
+
+/// Generates all `N_PUBLIC_COLS` (852) public columns in natural row order `0..1024`.
 /// Used by the prover/tests to verify exact parity with `stark-hidden-table`'s sparse Lagrange sum.
 pub fn generate_public_columns_natural() -> Vec<Vec<u32>> {
     let mut cols = vec![vec![0u32; N_ROWS]; N_PUBLIC_COLS];
@@ -64,12 +75,13 @@ pub fn generate_public_columns_natural() -> Vec<Vec<u32>> {
         }
     }
 
-    // 2. Ed25519 schedule selectors (16..34)
+    // 2. Ed25519 schedule selectors (16..36)
     cols[PUB_IS_WIN0_START][ED_START_ROW] = 1;
     cols[PUB_IS_WIN_LAST][ED_START_ROW + (ED_N_WINDOWS - 1) * ED_ROWS_PER_WINDOW] = 1;
-    for m in 0..16 {
-        let r = ED_START_ROW + (m * 4) * ED_ROWS_PER_WINDOW;
-        cols[PUB_IS_NIBBLE_LOAD][r] = 1;
+    // is_sc_shift: rows 87 + 48*m for m = 1..=15 (15 rows, each is phase 11 of window 4*m - 1)
+    for m in 1..16 {
+        let r = SHA512_END_ROW + m * 4 * ED_ROWS_PER_WINDOW;
+        cols[PUB_IS_SC_SHIFT][r] = 1;
     }
     for k in 0..ED_N_WINDOWS {
         let base = ED_START_ROW + k * ED_ROWS_PER_WINDOW;
@@ -77,11 +89,9 @@ pub fn generate_public_columns_natural() -> Vec<Vec<u32>> {
             cols[PUB_IS_MUL_PHASE_BASE + p][base + p] = 1;
         }
     }
-    // is_sc_hold: rows 85..=855 except nibble load rows after window 0 (where sc shifts left by 1)
-    for r in 85..ED_FINAL_CHECK_ROW {
-        let is_shift = r > ED_START_ROW
-            && (r - ED_START_ROW) % (4 * ED_ROWS_PER_WINDOW) == 0;
-        if !is_shift {
+    // is_sc_hold: rows 88..=855 where is_sc_shift == 0
+    for r in ED_START_ROW..=ED_END_ROW {
+        if cols[PUB_IS_SC_SHIFT][r] == 0 {
             cols[PUB_IS_SC_HOLD][r] = 1;
         }
     }
@@ -92,9 +102,11 @@ pub fn generate_public_columns_natural() -> Vec<Vec<u32>> {
             cols[PUB_IS_NIB_SHIFT][r] = 1;
         }
     }
-    cols[PUB_IS_FINAL_CHECK][ED_FINAL_CHECK_ROW] = 1;
+    cols[PUB_IS_FINAL_X_LO][ROW_FINAL_X_LO] = 1;
+    cols[PUB_IS_FINAL_X_HI][ROW_FINAL_X_HI] = 1;
+    cols[PUB_IS_FINAL_Y][ROW_FINAL_Y] = 1;
 
-    // 3. Base-point table columns T_a (34..442) and T_b (442..850)
+    // 3. Base-point table columns T_a (36..444) and T_b (444..852) in balanced signed 5-bit limbs
     for k in 0..ED_N_WINDOWS {
         let base = ED_START_ROW + k * ED_ROWS_PER_WINDOW;
         let r0 = base;
@@ -102,17 +114,17 @@ pub fn generate_public_columns_natural() -> Vec<Vec<u32>> {
         let r4 = base + 4;
         for j in 0..TABLE_N_MULTIPLES {
             let pt_off = (k * TABLE_N_MULTIPLES + j) * TABLE_POINT_BYTES;
-            let ymx = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
-            let ypx = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
-            let t2d = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
+            let ymx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
+            let ypx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
+            let t2d = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
             for l in 0..N_LIMBS_FQ {
                 let col_a = PUB_TA_BASE + j * N_LIMBS_FQ + l;
                 let col_b = PUB_TB_BASE + j * N_LIMBS_FQ + l;
-                cols[col_a][r0] = t2d[l] as u32;
-                cols[col_a][r2] = ymx[l] as u32;
-                cols[col_b][r2] = ypx[l] as u32;
-                cols[col_a][r4] = ypx[l] as u32;
-                cols[col_b][r4] = ymx[l] as u32;
+                cols[col_a][r0] = i8_to_m31(t2d[l]);
+                cols[col_a][r2] = i8_to_m31(ymx[l]);
+                cols[col_b][r2] = i8_to_m31(ypx[l]);
+                cols[col_a][r4] = i8_to_m31(ypx[l]);
+                cols[col_b][r4] = i8_to_m31(ymx[l]);
             }
         }
     }
@@ -128,13 +140,10 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     #[test]
-    fn test_basepoint_table_sha256_and_matches_curve25519_dalek() {
+    fn test_basepoint_table_sha256_balanced_and_matches_curve25519_dalek() {
         let digest: [u8; 32] = Sha256::digest(BASEPOINT_TABLE).into();
         assert_eq!(digest, table_data::BASEPOINT_TABLE_SHA256);
 
-        // RFC 8032 d = -121665 / 121666 mod (2^255 - 19)
-        // Verify every single (k, j) entry against curve25519-dalek scalar multiplication
-        // by reconstructing x = (ypx - ymx)/2, y = (ypx + ymx)/2 and comparing compressed Edwards point!
         let mut base = ED25519_BASEPOINT_POINT;
         for k in 0..ED_N_WINDOWS {
             for j in 1..=TABLE_N_MULTIPLES {
@@ -146,40 +155,47 @@ mod tests {
                 let ypx = &BASEPOINT_TABLE[pt_off + 32..pt_off + 64];
                 let t2d = &BASEPOINT_TABLE[pt_off + 64..pt_off + 96];
 
-                // Check 51x5 unpack round-trip matches exact bytes
                 for (label, bytes) in [("ymx", ymx), ("ypx", ypx), ("t2d", t2d)] {
                     assert_eq!(bytes[31] & 0x80, 0, "{label} top bit must be 0 (< q)");
-                    let limbs = unpack_fq_51x5(bytes);
-                    let mut rebuilt = [0u8; 32];
-                    for (l, &limb) in limbs.iter().enumerate() {
-                        assert!(limb < 32);
-                        let bit_pos = l * 5;
-                        let byte_idx = bit_pos >> 3;
-                        let bit_off = bit_pos & 7;
-                        rebuilt[byte_idx] |= limb << bit_off;
-                        if bit_off > 3 && byte_idx + 1 < 32 {
-                            rebuilt[byte_idx + 1] |= limb >> (8 - bit_off);
-                        }
+                    let bal = unpack_fq_51x5_balanced(bytes);
+                    for &d in &bal {
+                        assert!((-16..=15).contains(&d), "balanced limb out of range: {d}");
                     }
-                    assert_eq!(&rebuilt[..], bytes, "51x5 roundtrip failed for k={k} j={j} {label}");
+                    // Verify balanced limbs evaluate to exact same residue mod q
+                    let rebuilt = eval_balanced_mod_q(&bal);
+                    assert_eq!(&rebuilt[..], bytes, "balanced mod q mismatch k={k} j={j} {label}");
                 }
 
-                // Reconstruct y = (ypx + ymx) / 2 mod q and x = (ypx - ymx) / 2 mod q using u128/BigInt-style mod q
                 let (x_le, y_le) = recover_xy_from_ymx_ypx(ymx, ypx);
                 let mut enc = y_le;
                 enc[31] |= (x_le[0] & 1) << 7;
                 assert_eq!(enc, compressed, "table mismatch vs curve25519-dalek at k={k}, j={j}");
 
-                // Also verify t2d == 2 * d * x * y mod q
                 let expected_t2d = compute_t2d(&x_le, &y_le);
                 assert_eq!(t2d, &expected_t2d[..], "t2d mismatch at k={k}, j={j}");
             }
-            // base = 16 * base
             base = base * Scalar::from(16u64);
         }
     }
 
-    // Pure minimal mod q = 2^255 - 19 helpers for the test check (independent of gen script)
+    fn eval_balanced_mod_q(bal: &[i8; 51]) -> [u8; 32] {
+        // Compute sum(bal[l] * 32^l) mod (2^255 - 19) using signed 51-bit limbs
+        let mut pos = [0u64; 5];
+        let mut neg = [0u64; 5];
+        for (l, &d) in bal.iter().enumerate() {
+            let bit = l * 5;
+            let w_idx = bit / 51;
+            let w_off = bit % 51;
+            let abs_v = d.unsigned_abs() as u64;
+            let target = if d >= 0 { &mut pos } else { &mut neg };
+            target[w_idx] += (abs_v << w_off) & ((1u64 << 51) - 1);
+            if w_off + 5 > 51 {
+                target[w_idx + 1] += abs_v >> (51 - w_off);
+            }
+        }
+        to_le(fq_sub(reduce_51(pos), reduce_51(neg)))
+    }
+
     fn from_le(b: &[u8]) -> [u64; 5] {
         let load = |off: usize| -> u64 {
             u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
@@ -200,7 +216,6 @@ mod tests {
 
     fn to_le(a: [u64; 5]) -> [u8; 32] {
         let mut t = reduce_51(a);
-        // Canonicalize < 2^255 - 19
         let mask51 = (1u64 << 51) - 1;
         let mut c = (t[0] + 19) >> 51;
         c = (t[1] + c) >> 51;
@@ -208,18 +223,10 @@ mod tests {
         c = (t[3] + c) >> 51;
         c = (t[4] + c) >> 51;
         t[0] += 19 * c;
-        let c0 = t[0] >> 51;
-        t[0] &= mask51;
-        t[1] += c0;
-        let c1 = t[1] >> 51;
-        t[1] &= mask51;
-        t[2] += c1;
-        let c2 = t[2] >> 51;
-        t[2] &= mask51;
-        t[3] += c2;
-        let c3 = t[3] >> 51;
-        t[3] &= mask51;
-        t[4] = (t[4] + c3) & mask51;
+        let c0 = t[0] >> 51; t[0] &= mask51; t[1] += c0;
+        let c1 = t[1] >> 51; t[1] &= mask51; t[2] += c1;
+        let c2 = t[2] >> 51; t[2] &= mask51; t[3] += c2;
+        let c3 = t[3] >> 51; t[3] &= mask51; t[4] = (t[4] + c3) & mask51;
 
         let w0 = t[0] | (t[1] << 51);
         let w1 = (t[1] >> 13) | (t[2] << 38);
@@ -250,7 +257,6 @@ mod tests {
     }
 
     fn fq_sub(a: [u64; 5], b: [u64; 5]) -> [u64; 5] {
-        // Add 2*q = 2*(2^255 - 19)
         let q2 = [
             ((1u64 << 51) - 19) * 2,
             ((1u64 << 51) - 1) * 2,
@@ -304,9 +310,8 @@ mod tests {
     }
 
     fn fq_inv(a: [u64; 5]) -> [u64; 5] {
-        // q - 2 = 2^255 - 21
         let mut exp = [0xFFu8; 32];
-        exp[0] = 0xEB; // 256 - 21 = 235 = 0xEB
+        exp[0] = 0xEB;
         exp[31] = 0x7F;
         fq_pow(a, &exp)
     }

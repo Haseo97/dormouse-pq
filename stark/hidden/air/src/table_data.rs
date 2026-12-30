@@ -43,3 +43,43 @@ pub fn unpack_fq_51x5(bytes: &[u8]) -> [u8; 51] {
     }
     limbs
 }
+
+/// Unpack a 32-byte canonical little-endian F_q value (< 2^255 - 19) into 51 balanced signed 5-bit
+/// limbs in `[-16, +15]` representing the exact same residue modulo `q = 2^255 - 19`.
+#[inline]
+pub fn unpack_fq_51x5_balanced(bytes: &[u8]) -> [i8; 51] {
+    let u = unpack_fq_51x5(bytes);
+    let mut d = [0i8; 51];
+    let mut carry = 0i32;
+    let mut l = 0usize;
+    while l < 51 {
+        let val = (u[l] as i32) + carry;
+        if val >= 16 {
+            d[l] = (val - 32) as i8;
+            carry = 1;
+        } else {
+            d[l] = val as i8;
+            carry = 0;
+        }
+        l += 1;
+    }
+    if carry == 1 {
+        // Residue exceeded (15/31)*(2^255-1), so subtract q = 2^255 - 19 <=> add 19 to the
+        // wrapped negative representation (which is already v - 2^255).
+        let mut c = 19i32;
+        let mut i = 0usize;
+        while i < 51 && c != 0 {
+            let val = (d[i] as i32) + c;
+            if val >= 16 {
+                d[i] = (val - 32) as i8;
+                c = 1;
+            } else {
+                d[i] = val as i8;
+                c = 0;
+            }
+            i += 1;
+        }
+        debug_assert!(c == 0, "balanced 51x5 representation must not overflow");
+    }
+    d
+}

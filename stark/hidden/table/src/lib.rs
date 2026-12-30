@@ -1,10 +1,8 @@
 //! Public constant-column evaluation contract for Dormouse scalar-hiding STARK.
 //!
-//! Evaluates all `N_PUBLIC_COLS` (850) public columns of the 1,024-row trace at a single
+//! Evaluates all `N_PUBLIC_COLS` (852) public columns of the 1,024-row trace at a single
 //! out-of-domain point `z = (px, py) in CirclePoint<SecureField>` via an exact sparse
 //! Lagrange sum over `CanonicCoset::new(10)`.
-//!
-//! No preprocessed Merkle tree is committed or sent in the proof.
 
 #![no_std]
 extern crate alloc;
@@ -17,13 +15,13 @@ use soroban_sdk::{Bytes, BytesN, Env, contract, contracterror, contractimpl};
 use stark_hidden_air::params::*;
 use stark_hidden_air::sha512_consts::{SHA512_IV, SHA512_K, word_limbs_16};
 use stark_hidden_air::table_data::{
-    BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5,
+    BASEPOINT_TABLE, TABLE_N_MULTIPLES, TABLE_POINT_BYTES, unpack_fq_51x5_balanced,
 };
 use stwo::core::circle::{CirclePoint, CirclePointIndex};
 use stwo::core::constraints::coset_vanishing;
+use stwo::core::fields::batch_inverse;
 use stwo::core::fields::m31::{BaseField, P};
 use stwo::core::fields::qm31::SecureField;
-use stwo::core::fields::batch_inverse;
 use stwo::core::poly::circle::CanonicCoset;
 
 #[contracterror]
@@ -54,7 +52,6 @@ fn decode_secure(bytes: &[u8; 16]) -> Result<SecureField, TableError> {
 
 #[inline]
 fn reduce_u64_m31(x: u64) -> BaseField {
-    // P = 2^31 - 1; x < 2^50 here, so two Mersenne folds reduce fully into [0, P).
     let s1 = (x & (P as u64)) + (x >> 31);
     let s2 = (s1 & (P as u64)) + (s1 >> 31);
     let v = s2 as u32;
@@ -67,7 +64,7 @@ fn qm31_to_u32x4(v: SecureField) -> [u32; 4] {
     [a[0].0, a[1].0, a[2].0, a[3].0]
 }
 
-/// Compute Lagrange basis weights `L_r(z)` for rows `r = 0..N_ACTIVE_ROWS` (857 rows)
+/// Compute Lagrange basis weights `L_r(z)` for rows `r = 0..N_ACTIVE_ROWS` (859 rows)
 /// on `CanonicCoset::new(LOG_N_ROWS)`.
 pub fn compute_lagrange_weights(
     z: CirclePoint<SecureField>,
@@ -79,7 +76,6 @@ pub fn compute_lagrange_weights(
         return Err(TableError::PointOnDomain);
     }
 
-    // Order-4 generator y-coordinate determines the sign of the derivative of coset_vanishing.
     let g4_y = CirclePointIndex::subgroup_gen(2).to_point().y;
     let denom_const = -(g4_y * BaseField::from_u32_unchecked(N_ROWS as u32));
     let scale_even = v_d * denom_const.inverse();
@@ -93,7 +89,6 @@ pub fn compute_lagrange_weights(
     let one = SecureField::from(BaseField::from_u32_unchecked(1));
 
     for _ in 0..N_ACTIVE_ROWS {
-        // h = z - p = (z.x*p.x + z.y*p.y, z.y*p.x - z.x*p.y)
         let hx = z.x * p.x + z.y * p.y;
         let hy = z.y * p.x - z.x * p.y;
         let d = one - hx;
@@ -114,13 +109,21 @@ pub fn compute_lagrange_weights(
     Ok(weights)
 }
 
-/// Evaluate all `N_PUBLIC_COLS` (850) public columns at `z` using sparse Lagrange sums.
+/// Evaluate all `N_PUBLIC_COLS` (852) public columns at `z` using sparse Lagrange sums.
 pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureField>, TableError> {
     let w = compute_lagrange_weights(z)?;
     let w4: Vec<[u32; 4]> = w.iter().map(|&v| qm31_to_u32x4(v)).collect();
     let mut out = vec![SecureField::zero(); N_PUBLIC_COLS];
 
-    // Helper for summing weight slices (boolean 0/1 selector columns)
+    let finish = |acc: [u64; 4]| -> SecureField {
+        SecureField::from_m31_array([
+            reduce_u64_m31(acc[0]),
+            reduce_u64_m31(acc[1]),
+            reduce_u64_m31(acc[2]),
+            reduce_u64_m31(acc[3]),
+        ])
+    };
+
     let sum_range = |start: usize, end_incl: usize| -> SecureField {
         let mut acc = [0u64; 4];
         for r in start..=end_incl {
@@ -130,23 +133,18 @@ pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureFiel
             acc[2] += wr[2] as u64;
             acc[3] += wr[3] as u64;
         }
-        SecureField::from_m31_array([
-            reduce_u64_m31(acc[0]),
-            reduce_u64_m31(acc[1]),
-            reduce_u64_m31(acc[2]),
-            reduce_u64_m31(acc[3]),
-        ])
+        finish(acc)
     };
 
     // --- 1. SHA-512 preprocessed columns (0..16) ---
-    out[0] = sum_range(0, 3); // is_init
-    out[1] = sum_range(4, 83); // is_round
-    out[2] = sum_range(20, 83); // is_sched
-    out[3] = sum_range(8, 19); // is_pad
-    out[4] = w[84]; // fin0
-    out[5] = w[85]; // fin1
-    out[6] = w[86]; // fin2
-    out[7] = w[87]; // fin3
+    out[0] = sum_range(0, 3);
+    out[1] = sum_range(4, 83);
+    out[2] = sum_range(20, 83);
+    out[3] = sum_range(8, 19);
+    out[4] = w[84];
+    out[5] = w[85];
+    out[6] = w[86];
+    out[7] = w[87];
 
     let mut k_acc = [[0u64; 4]; 4];
     let mut m_acc = [[0u64; 4]; 4];
@@ -189,37 +187,22 @@ pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureFiel
         }
     }
     for l in 0..4 {
-        out[8 + l] = SecureField::from_m31_array([
-            reduce_u64_m31(k_acc[l][0]),
-            reduce_u64_m31(k_acc[l][1]),
-            reduce_u64_m31(k_acc[l][2]),
-            reduce_u64_m31(k_acc[l][3]),
-        ]);
-        out[12 + l] = SecureField::from_m31_array([
-            reduce_u64_m31(m_acc[l][0]),
-            reduce_u64_m31(m_acc[l][1]),
-            reduce_u64_m31(m_acc[l][2]),
-            reduce_u64_m31(m_acc[l][3]),
-        ]);
+        out[8 + l] = finish(k_acc[l]);
+        out[12 + l] = finish(m_acc[l]);
     }
 
-    // --- 2. Ed25519 schedule selectors (16..34) ---
+    // --- 2. Ed25519 schedule selectors (16..36) ---
     out[PUB_IS_WIN0_START] = w[ED_START_ROW];
     out[PUB_IS_WIN_LAST] = w[ED_START_ROW + (ED_N_WINDOWS - 1) * ED_ROWS_PER_WINDOW];
 
-    let mut nib_load = [0u64; 4];
-    for m in 0..16 {
-        let wr = w4[ED_START_ROW + (m * 4) * ED_ROWS_PER_WINDOW];
+    let mut sc_shift_acc = [0u64; 4];
+    for m in 1..16 {
+        let wr = w4[SHA512_END_ROW + m * 4 * ED_ROWS_PER_WINDOW];
         for c in 0..4 {
-            nib_load[c] += wr[c] as u64;
+            sc_shift_acc[c] += wr[c] as u64;
         }
     }
-    out[PUB_IS_NIBBLE_LOAD] = SecureField::from_m31_array([
-        reduce_u64_m31(nib_load[0]),
-        reduce_u64_m31(nib_load[1]),
-        reduce_u64_m31(nib_load[2]),
-        reduce_u64_m31(nib_load[3]),
-    ]);
+    out[PUB_IS_SC_SHIFT] = finish(sc_shift_acc);
 
     for p in 0..ED_ROWS_PER_WINDOW {
         let mut acc = [0u64; 4];
@@ -229,32 +212,12 @@ pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureFiel
                 acc[c] += wr[c] as u64;
             }
         }
-        out[PUB_IS_MUL_PHASE_BASE + p] = SecureField::from_m31_array([
-            reduce_u64_m31(acc[0]),
-            reduce_u64_m31(acc[1]),
-            reduce_u64_m31(acc[2]),
-            reduce_u64_m31(acc[3]),
-        ]);
+        out[PUB_IS_MUL_PHASE_BASE + p] = finish(acc);
     }
 
-    // is_sc_hold = sum(85..856) - sum(shift rows)
-    let mut sc_hold = [0u64; 4];
-    for r in 85..ED_FINAL_CHECK_ROW {
-        let is_shift =
-            r > ED_START_ROW && (r - ED_START_ROW) % (4 * ED_ROWS_PER_WINDOW) == 0;
-        if !is_shift {
-            let wr = w4[r];
-            for c in 0..4 {
-                sc_hold[c] += wr[c] as u64;
-            }
-        }
-    }
-    out[PUB_IS_SC_HOLD] = SecureField::from_m31_array([
-        reduce_u64_m31(sc_hold[0]),
-        reduce_u64_m31(sc_hold[1]),
-        reduce_u64_m31(sc_hold[2]),
-        reduce_u64_m31(sc_hold[3]),
-    ]);
+    // is_sc_hold = sum(88..=855) - is_sc_shift
+    let ed_all = sum_range(ED_START_ROW, ED_END_ROW);
+    out[PUB_IS_SC_HOLD] = ed_all - out[PUB_IS_SC_SHIFT];
 
     let mut nib_shift = [0u64; 4];
     for k in 0..ED_N_WINDOWS {
@@ -265,17 +228,16 @@ pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureFiel
             }
         }
     }
-    out[PUB_IS_NIB_SHIFT] = SecureField::from_m31_array([
-        reduce_u64_m31(nib_shift[0]),
-        reduce_u64_m31(nib_shift[1]),
-        reduce_u64_m31(nib_shift[2]),
-        reduce_u64_m31(nib_shift[3]),
-    ]);
+    out[PUB_IS_NIB_SHIFT] = finish(nib_shift);
 
-    out[PUB_IS_FINAL_CHECK] = w[ED_FINAL_CHECK_ROW];
+    out[PUB_IS_FINAL_X_LO] = w[ROW_FINAL_X_LO];
+    out[PUB_IS_FINAL_X_HI] = w[ROW_FINAL_X_HI];
+    out[PUB_IS_FINAL_Y] = w[ROW_FINAL_Y];
 
-    // --- 3. Base-point table columns T_a (34..442) and T_b (442..850) ---
-    // Accumulate in u64 across all 64 windows, reducing mod P only once per output column.
+    // --- 3. Base-point table columns T_a (36..444) and T_b (444..852) in balanced signed 5-bit limbs ---
+    // Shift balanced limb `d in [-16, +15]` by `+16` into `[0, 31]` for fast unsigned u64
+    // accumulation, then subtract `16 * (phase0 + phase2 + phase4)` (for T_a) and
+    // `16 * (phase2 + phase4)` (for T_b) once per column at the end.
     let mut ta_acc = vec![[0u64; 4]; N_PUB_TABLE_HALF];
     let mut tb_acc = vec![[0u64; 4]; N_PUB_TABLE_HALF];
 
@@ -284,23 +246,23 @@ pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureFiel
         let w_r0 = w4[base];
         let w_r2 = w4[base + 2];
         let w_r4 = w4[base + 4];
+        let (r0_0, r0_1, r0_2, r0_3) = (w_r0[0] as u64, w_r0[1] as u64, w_r0[2] as u64, w_r0[3] as u64);
+        let (r2_0, r2_1, r2_2, r2_3) = (w_r2[0] as u64, w_r2[1] as u64, w_r2[2] as u64, w_r2[3] as u64);
+        let (r4_0, r4_1, r4_2, r4_3) = (w_r4[0] as u64, w_r4[1] as u64, w_r4[2] as u64, w_r4[3] as u64);
         for j in 0..TABLE_N_MULTIPLES {
             let pt_off = (k * TABLE_N_MULTIPLES + j) * TABLE_POINT_BYTES;
-            let ymx = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
-            let ypx = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
-            let t2d = unpack_fq_51x5(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
+            let ymx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off..pt_off + 32]);
+            let ypx = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 32..pt_off + 64]);
+            let t2d = unpack_fq_51x5_balanced(&BASEPOINT_TABLE[pt_off + 64..pt_off + 96]);
             let col_base = j * N_LIMBS_FQ;
             let ta_slice = &mut ta_acc[col_base..col_base + N_LIMBS_FQ];
             let tb_slice = &mut tb_acc[col_base..col_base + N_LIMBS_FQ];
-            let (r0_0, r0_1, r0_2, r0_3) = (w_r0[0] as u64, w_r0[1] as u64, w_r0[2] as u64, w_r0[3] as u64);
-            let (r2_0, r2_1, r2_2, r2_3) = (w_r2[0] as u64, w_r2[1] as u64, w_r2[2] as u64, w_r2[3] as u64);
-            let (r4_0, r4_1, r4_2, r4_3) = (w_r4[0] as u64, w_r4[1] as u64, w_r4[2] as u64, w_r4[3] as u64);
             for l in 0..N_LIMBS_FQ {
                 let a = &mut ta_slice[l];
                 let b = &mut tb_slice[l];
-                let vt = t2d[l] as u64;
-                let vm = ymx[l] as u64;
-                let vp = ypx[l] as u64;
+                let vt = (t2d[l] + 16) as u64;
+                let vm = (ymx[l] + 16) as u64;
+                let vp = (ypx[l] + 16) as u64;
                 a[0] += vt * r0_0 + vm * r2_0 + vp * r4_0;
                 a[1] += vt * r0_1 + vm * r2_1 + vp * r4_1;
                 a[2] += vt * r0_2 + vm * r2_2 + vp * r4_2;
@@ -314,21 +276,13 @@ pub fn eval_public_columns(z: CirclePoint<SecureField>) -> Result<Vec<SecureFiel
         }
     }
 
+    let sixteen = BaseField::from_u32_unchecked(16);
+    let tb_bias = (out[PUB_IS_MUL_PHASE_BASE + 2] + out[PUB_IS_MUL_PHASE_BASE + 4]) * sixteen;
+    let ta_bias = tb_bias + out[PUB_IS_MUL_PHASE_BASE] * sixteen;
+
     for idx in 0..N_PUB_TABLE_HALF {
-        let a = ta_acc[idx];
-        out[PUB_TA_BASE + idx] = SecureField::from_m31_array([
-            reduce_u64_m31(a[0]),
-            reduce_u64_m31(a[1]),
-            reduce_u64_m31(a[2]),
-            reduce_u64_m31(a[3]),
-        ]);
-        let b = tb_acc[idx];
-        out[PUB_TB_BASE + idx] = SecureField::from_m31_array([
-            reduce_u64_m31(b[0]),
-            reduce_u64_m31(b[1]),
-            reduce_u64_m31(b[2]),
-            reduce_u64_m31(b[3]),
-        ]);
+        out[PUB_TA_BASE + idx] = finish(ta_acc[idx]) - ta_bias;
+        out[PUB_TB_BASE + idx] = finish(tb_acc[idx]) - tb_bias;
     }
 
     Ok(out)
@@ -339,8 +293,8 @@ pub struct StarkHiddenTableContract;
 
 #[contractimpl]
 impl StarkHiddenTableContract {
-    /// Evaluate all 850 public columns at `z = (px, py)` and return packed little-endian QM31 bytes
-    /// (`850 * 16 = 13,600` bytes).
+    /// Evaluate all 852 public columns at `z = (px, py)` and return packed little-endian QM31 bytes
+    /// (`852 * 16 = 13,632` bytes).
     pub fn eval_table(env: Env, px: BytesN<16>, py: BytesN<16>) -> Result<Bytes, TableError> {
         let x = decode_secure(&px.to_array())?;
         let y = decode_secure(&py.to_array())?;
@@ -372,7 +326,6 @@ mod tests {
         let w = compute_lagrange_weights(z).expect("valid off-domain point");
         assert_eq!(w.len(), N_ACTIVE_ROWS);
 
-        // Evaluate all 850 columns and check contract round-trip
         let vals = eval_public_columns(z).unwrap();
         assert_eq!(vals.len(), N_PUBLIC_COLS);
 
