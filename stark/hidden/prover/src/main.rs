@@ -36,7 +36,7 @@ use crate::air_component::{
 };
 use crate::trace_gen::generate_trace;
 
-pub const PROOF_SYSTEM_ID: &str = "s2-stark-hidden-b8_q22_p16_f3-v2";
+pub const PROOF_SYSTEM_ID: &str = "s2-stark-hidden-b8_q21_p20_f3_l4-v2";
 const KEY_FILE_FORMAT: &str = "dormouse-ml-dsa-44-key-v1";
 const DEFAULT_ACTION_CONTEXT: &str = "stellar-pq-action-v1";
 const KEY_FILE_WARNING: &str =
@@ -109,6 +109,41 @@ struct MlDsaKeyFile {
 
 fn fill_os_random(buf: &mut [u8]) -> Result<()> {
     getrandom::fill(buf).map_err(|e| anyhow!("OS CSPRNG getrandom failed: {e}"))
+}
+
+fn derive_clamped_scalar(seed: &[u8; 32]) -> [u8; 32] {
+    use sha2::{Digest, Sha512};
+    let digest = Sha512::digest(seed);
+    let mut scalar = [0u8; 32];
+    scalar.copy_from_slice(&digest[..32]);
+    scalar[0] &= 248;
+    scalar[31] &= 127;
+    scalar[31] |= 64;
+    scalar
+}
+
+/// Guard: reject any finished JSON payload that contains the raw seed or clamped scalar
+/// in hex in either byte order (case-insensitive). Never prints the seed or scalar.
+fn assert_no_secret_leak_in_json(label: &str, json: &str, seed: &[u8; 32]) -> Result<()> {
+    let lower = json.to_ascii_lowercase();
+    let scalar = derive_clamped_scalar(seed);
+    let mut seed_rev = *seed;
+    seed_rev.reverse();
+    let mut scalar_rev = scalar;
+    scalar_rev.reverse();
+
+    for (kind, bytes) in [
+        ("seed (normal byte order)", seed),
+        ("seed (reversed byte order)", &seed_rev),
+        ("clamped scalar (normal byte order)", &scalar),
+        ("clamped scalar (reversed byte order)", &scalar_rev),
+    ] {
+        let needle = hex::encode(bytes);
+        if lower.contains(&needle) {
+            bail!("REFUSED: {kind} appeared in output JSON ({label})");
+        }
+    }
+    Ok(())
 }
 
 fn parse_seed_input(raw: &str) -> Result<[u8; 32]> {
@@ -350,7 +385,7 @@ pub(crate) fn run_prove_request(req: ProverRequest) -> Result<StarkHiddenRecover
         verify_ms
     );
 
-    Ok(StarkHiddenRecoveryBundle {
+    let bundle = StarkHiddenRecoveryBundle {
         proof_system: PROOF_SYSTEM_ID.to_string(),
         stellar_g_address: journal.g_address_str().to_string(),
         ed25519_pubkey_hex: hex::encode(journal.ed25519_pubkey),
@@ -374,7 +409,9 @@ pub(crate) fn run_prove_request(req: ProverRequest) -> Result<StarkHiddenRecover
             verify_native_ms: verify_ms,
             proof_bytes: proof_bytes.len(),
         },
-    })
+    };
+    assert_no_secret_leak_in_json("run_prove_request", &serde_json::to_string(&bundle)?, &seed)?;
+    Ok(bundle)
 }
 
 /// Generate real Gate 3 test fixtures (10 random honest proofs + forged proofs with a disabled
@@ -465,12 +502,11 @@ fn generate_step5_fixtures(out_dir: &Path, registry_address: &str) -> Result<()>
                 proof_bytes: proof_bytes.len(),
             },
         };
-        std::fs::write(
-            out_dir.join(format!("honest_{i}.json")),
-            serde_json::to_string(&bundle)?,
-        )?;
+        let json_str = serde_json::to_string(&bundle)?;
+        assert_no_secret_leak_in_json(&format!("honest_{i}.json"), &json_str, &seed)?;
+        std::fs::write(out_dir.join(format!("honest_{i}.json")), &json_str)?;
 
-        // Also generate a nonce=1 bundle for seed 0 (re-binding test!)
+        // Also generate a nonce=1 bundle AND a pow_bits=16 negative fixture for seed 0
         if i == 0 {
             let mut ml_seed1 = [0u8; 32];
             rng.fill_bytes(&mut ml_seed1);
@@ -530,7 +566,34 @@ fn generate_step5_fixtures(out_dir: &Path, registry_address: &str) -> Result<()>
                     proof_bytes: pb1.len(),
                 },
             };
-            std::fs::write(out_dir.join("honest_0_nonce1.json"), serde_json::to_string(&b1)?)?;
+            let b1_json = serde_json::to_string(&b1)?;
+            assert_no_secret_leak_in_json("honest_0_nonce1.json", &b1_json, &seed)?;
+            std::fs::write(out_dir.join("honest_0_nonce1.json"), &b1_json)?;
+
+            // Negative fixture: valid proof with only 16 bits of grinding (pow_bits=16) for honest_0's journal
+            let mut pow16_cfg = cfg;
+            pow16_cfg.pow_bits = 16;
+            let (tr_p16, pk_p16) = generate_trace(&seed, true);
+            let (_pp16, pb_p16, _) = prove_hidden_trace(
+                &tr_p16,
+                &pk_p16,
+                &journal_digest,
+                pow16_cfg,
+                ConstraintMask::ALL,
+                &public_polys,
+            )?;
+            assert!(
+                verify_hidden_proof_bytes(&pb_p16, &pk_p16, &journal_digest, cfg, &public_polys)
+                    .is_err(),
+                "pow_bits=16 proof MUST fail pow_bits=20 verifier"
+            );
+            let mut b_p16 = bundle.clone();
+            b_p16.proof_hex = hex::encode(&pb_p16);
+            b_p16.benchmarks.proof_bytes = pb_p16.len();
+            let p16_json = serde_json::to_string(&b_p16)?;
+            assert_no_secret_leak_in_json("forged_pow16.json", &p16_json, &seed)?;
+            std::fs::write(out_dir.join("forged_pow16.json"), &p16_json)?;
+            eprintln!("[FIXTURE] forged_pow16.json -> {} B (rejected by pow_bits=20 verifier)", pb_p16.len());
         }
         eprintln!("[FIXTURE] honest_{i}.json -> {} B ({prove_secs:.2}s)", proof_bytes.len());
     }
@@ -591,7 +654,9 @@ fn generate_step5_fixtures(out_dir: &Path, registry_address: &str) -> Result<()>
             "context_hex": hex::encode(ctx),
             "proof_hex": hex::encode(&fbytes),
         });
-        std::fs::write(out_dir.join(format!("{fname}.json")), serde_json::to_string(&obj)?)?;
+        let f_json = serde_json::to_string(&obj)?;
+        assert_no_secret_leak_in_json(&format!("{fname}.json"), &f_json, &rfc_seed)?;
+        std::fs::write(out_dir.join(format!("{fname}.json")), &f_json)?;
         eprintln!("[FIXTURE] {fname}.json (disabled={disabled_group}) -> {} B (rejected by full verifier)", fbytes.len());
     }
 
@@ -669,6 +734,31 @@ mod tests {
     use stwo::core::fields::qm31::SecureField;
 
     use crate::air_component::{eval_public_columns_sparse, natural_cols_to_circle_evals};
+
+    #[test]
+    fn test_secret_leak_guard_detects_seed_and_scalar_both_byte_orders() {
+        let seed: [u8; 32] =
+            hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let scalar = crate::derive_clamped_scalar(&seed);
+        let mut seed_rev = seed;
+        seed_rev.reverse();
+        let mut scalar_rev = scalar;
+        scalar_rev.reverse();
+
+        assert!(crate::assert_no_secret_leak_in_json("clean", "{\"ok\":true}", &seed).is_ok());
+        for leaked in [
+            hex::encode(seed),
+            hex::encode(seed_rev),
+            hex::encode(scalar),
+            hex::encode(scalar_rev),
+        ] {
+            let payload = format!("{{\"field\":\"{}\"}}", leaked);
+            assert!(crate::assert_no_secret_leak_in_json("leak", &payload, &seed).is_err());
+        }
+    }
 
     #[test]
     fn test_sparse_lagrange_matches_stwo_interpolation_20_random_points() {

@@ -34,11 +34,12 @@ const REGISTRY_V2_ADDR: &str = "CCN7EQRNENGX5DDA4YJ46BJYYEZ3CGNU6E363SHMFH4USIPM
 const TESTNET_PASSPHRASE: &str = "Test SDF Network ; September 2015";
 const MAINNET_PASSPHRASE: &str = "Public Global Stellar Network ; September 2015";
 
-// Gate 3 limits (strictly tighter than Protocol 30 limits to leave live-network margin)
-const GATE3_CPU_LIMIT: u64 = 340_000_000;
+// Gate 3 limits (Step S3 tightened limits)
+const GATE3_CPU_LIMIT: u64 = 290_000_000;
 const GATE3_MEM_LIMIT: u64 = 33_000_000;
 const GATE3_WASM_LIMIT: usize = 131_072;
-const GATE3_TX_SIZE_LIMIT: usize = 130_000;
+const GATE3_PROOF_LIMIT: usize = 111_000;
+const GATE3_TX_SIZE_LIMIT: usize = 117_000;
 
 #[derive(Deserialize)]
 struct HonestHiddenFixture {
@@ -70,7 +71,7 @@ struct ForgedHiddenFixture {
 fn load_honest_0() -> HonestHiddenFixture {
     let raw = include_str!("../tests/fixtures/honest_0.json");
     let f: HonestHiddenFixture = serde_json::from_str(raw).expect("valid honest_0.json");
-    assert_eq!(f.proof_system, "s2-stark-hidden-b8_q22_p16_f3-v2");
+    assert_eq!(f.proof_system, "s2-stark-hidden-b8_q21_p20_f3_l4-v2");
     assert_eq!(f.registry_address, TEST_RECOVERY_ADDR);
     assert_eq!(f.network_passphrase, TESTNET_PASSPHRASE);
     assert_eq!(f.nonce, 0);
@@ -80,7 +81,7 @@ fn load_honest_0() -> HonestHiddenFixture {
 fn load_honest_0_nonce1() -> HonestHiddenFixture {
     let raw = include_str!("../tests/fixtures/honest_0_nonce1.json");
     let f: HonestHiddenFixture = serde_json::from_str(raw).expect("valid honest_0_nonce1.json");
-    assert_eq!(f.proof_system, "s2-stark-hidden-b8_q22_p16_f3-v2");
+    assert_eq!(f.proof_system, "s2-stark-hidden-b8_q21_p20_f3_l4-v2");
     assert_eq!(f.nonce, 1);
     f
 }
@@ -498,6 +499,179 @@ fn test_truncated_extended_noncanonical_and_forged_proofs_rejected() {
 }
 
 #[test]
+fn test_prev_params_pow16_and_last_layer_mutations_rejected() {
+    let env = Env::default();
+    let (_, _, _, client) = deploy_trio(&env);
+
+    // 1. Previous parameters proof (q=22, pow=16, log_last_layer=1) -> #2
+    {
+        let prev: HonestHiddenFixture = serde_json::from_str(include_str!(
+            "../tests/fixtures/prev_params_q22_p16_l1.json"
+        ))
+        .expect("valid prev_params_q22_p16_l1.json");
+        assert_eq!(prev.proof_system, "s2-stark-hidden-b8_q22_p16_f3-v2");
+        let (pk, ml_pk, ml_sig, journal, proof) = fixture_args(&env, &prev);
+        assert_eq!(
+            client.try_register_recovery(&pk, &ml_pk, &ml_sig, &journal, &proof),
+            Err(Ok(RegistryError::InvalidZkProof)),
+            "previous-parameters (q=22, pow=16, l=1) proof must be rejected with #2"
+        );
+    }
+
+    // 2. Proof with only 16 bits of grinding (q=21, pow=16, log_last_layer=4) -> #2
+    {
+        let p16: HonestHiddenFixture =
+            serde_json::from_str(include_str!("../tests/fixtures/forged_pow16.json"))
+                .expect("valid forged_pow16.json");
+        let (pk, ml_pk, ml_sig, journal, proof) = fixture_args(&env, &p16);
+        assert_eq!(
+            client.try_register_recovery(&pk, &ml_pk, &ml_sig, &journal, &proof),
+            Err(Ok(RegistryError::InvalidZkProof)),
+            "pow_bits=16 proof must be rejected by pow_bits=20 verifier with #2"
+        );
+    }
+
+    // 3. Last layer with 15 coefficients, 17 coefficients, and 1 changed last-layer coefficient -> #2
+    let f = load_honest_0();
+    let (pk, ml_pk, ml_sig, journal, _) = fixture_args(&env, &f);
+    let orig_proof = hex::decode(&f.proof_hex).unwrap();
+    let n_last_bytes = 16 * 16; // 16 QM31 coeffs = 256 bytes at tail of proof
+
+    // 15 coefficients (remove 16 bytes from tail)
+    let last_15 = &orig_proof[..orig_proof.len() - 16];
+    assert_eq!(
+        client.try_register_recovery(
+            &pk,
+            &ml_pk,
+            &ml_sig,
+            &journal,
+            &Bytes::from_slice(&env, last_15)
+        ),
+        Err(Ok(RegistryError::InvalidZkProof)),
+        "last layer with 15 coefficients must be rejected with #2"
+    );
+
+    // 17 coefficients (append 16 canonical zero bytes = 1 extra QM31 coeff)
+    let mut last_17 = orig_proof.clone();
+    last_17.extend_from_slice(&[0u8; 16]);
+    assert_eq!(
+        client.try_register_recovery(
+            &pk,
+            &ml_pk,
+            &ml_sig,
+            &journal,
+            &Bytes::from_slice(&env, &last_17)
+        ),
+        Err(Ok(RegistryError::InvalidZkProof)),
+        "last layer with 17 coefficients must be rejected with #2"
+    );
+
+    // One changed last-layer coefficient (flip LSB of coeff #0 and coeff #15, keeping canonical M31)
+    for coeff_idx in [0usize, 15usize] {
+        let mut mutated = orig_proof.clone();
+        let off = mutated.len() - n_last_bytes + coeff_idx * 16;
+        mutated[off] ^= 0x01;
+        assert_eq!(
+            client.try_register_recovery(
+                &pk,
+                &ml_pk,
+                &ml_sig,
+                &journal,
+                &Bytes::from_slice(&env, &mutated)
+            ),
+            Err(Ok(RegistryError::InvalidZkProof)),
+            "mutated last-layer coefficient #{coeff_idx} must be rejected with #2"
+        );
+    }
+}
+
+#[test]
+fn test_recovery_pin_wasm_covers_hidden_recovery() {
+    let pin_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target")
+        .join("wasm32v1-none")
+        .join("release")
+        .join("recovery_pin.wasm");
+    if !pin_path.exists() {
+        if std::env::var("STARK_REQUIRE_WASM").is_ok() {
+            panic!("STARK_REQUIRE_WASM set, but recovery_pin.wasm missing at {}", pin_path.display());
+        }
+        std::eprintln!("Skipping Recovery Pin WASM test (fetch recovery_pin.wasm first)");
+        return;
+    }
+    let pin_wasm = fs::read(&pin_path).expect("read recovery_pin.wasm");
+    assert_eq!(pin_wasm.len(), 8278, "unexpected deployed recovery_pin.wasm size");
+
+    let env = Env::default();
+    let (_, _, recovery_addr, client) = deploy_trio(&env);
+    let pin_id = env.register(pin_wasm.as_slice(), (recovery_addr.clone(),));
+
+    let f0 = load_honest_0();
+    let (pk, ml_pk0, ml_sig0, journal0, proof0) = fixture_args(&env, &f0);
+    let msg0 = Bytes::from_slice(&env, &hex::decode(&f0.post_action_msg_hex).unwrap());
+    let ctx0 = Bytes::from_slice(&env, &hex::decode(&f0.post_action_ctx_hex).unwrap());
+    let sig0 = BytesN::from_array(&env, &hex_arr::<2420>(&f0.post_action_sig_hex));
+
+    let status = || {
+        env.invoke_contract::<soroban_sdk::Vec<Symbol>>(
+            &pin_id,
+            &Symbol::new(&env, "status"),
+            (pk.clone(),).into_val(&env),
+        )
+    };
+    let expect_status = |name: &str| soroban_sdk::vec![&env, Symbol::new(&env, name)];
+    let verify_pinned = |msg: &Bytes, sig: &BytesN<2420>, ctx: &Bytes| {
+        env.try_invoke_contract::<bool, soroban_sdk::InvokeError>(
+            &pin_id,
+            &Symbol::new(&env, "verify_pinned_signature"),
+            (pk.clone(), msg.clone(), sig.clone(), ctx.clone()).into_val(&env),
+        )
+    };
+
+    // 1. First binding (nonce 0) -> status Unpinned -> pin -> status Pinned
+    let rec0 = client.register_recovery(&pk, &ml_pk0, &ml_sig0, &journal0, &proof0);
+    assert_eq!(rec0.nonce, 0);
+    assert_eq!(status(), expect_status("Unpinned"));
+    let _: Val = env.invoke_contract(&pin_id, &Symbol::new(&env, "pin"), (pk.clone(),).into_val(&env));
+    assert_eq!(status(), expect_status("Pinned"));
+
+    // 2. Valid signature accepted through pin
+    assert_eq!(verify_pinned(&msg0, &sig0, &ctx0), Ok(Ok(true)));
+
+    // 3. 1-byte changed signature rejected through pin (CAP-87 host trap)
+    let mut bad_sig_arr = hex_arr::<2420>(&f0.post_action_sig_hex);
+    bad_sig_arr[42] ^= 0x01;
+    let bad_sig = BytesN::from_array(&env, &bad_sig_arr);
+    assert!(
+        verify_pinned(&msg0, &bad_sig, &ctx0).is_err(),
+        "changed signature must be rejected through Recovery Pin"
+    );
+
+    // 4. Second real recovery with nonce 1 -> status Rebound, both new & old keys rejected with #6
+    let f1 = load_honest_0_nonce1();
+    let (pk1, ml_pk1, ml_sig1, journal1, proof1) = fixture_args(&env, &f1);
+    assert_eq!(pk1, pk);
+    let rec1 = client.register_recovery(&pk1, &ml_pk1, &ml_sig1, &journal1, &proof1);
+    assert_eq!(rec1.nonce, 1);
+    assert_eq!(status(), expect_status("Rebound"));
+
+    let msg1 = Bytes::from_slice(&env, &hex::decode(&f1.post_action_msg_hex).unwrap());
+    let ctx1 = Bytes::from_slice(&env, &hex::decode(&f1.post_action_ctx_hex).unwrap());
+    let sig1 = BytesN::from_array(&env, &hex_arr::<2420>(&f1.post_action_sig_hex));
+    assert_eq!(
+        verify_pinned(&msg1, &sig1, &ctx1),
+        Err(Ok(soroban_sdk::InvokeError::Contract(6)))
+    );
+    assert_eq!(
+        verify_pinned(&msg0, &sig0, &ctx0),
+        Err(Ok(soroban_sdk::InvokeError::Contract(6)))
+    );
+    std::println!("[RECOVERY PIN WASM] PASS: nonce-0 bind -> pin -> Pinned -> valid sig ok -> tampered sig rejected -> nonce-1 rebind -> Rebound (#6)");
+}
+
+#[test]
 fn test_200_random_1byte_proof_flips_all_return_error_2() {
     const RANDOM_FLIP_SEED: u64 = 0x5EED_0002_2026_0200;
     const NUM_FLIPS: usize = 200;
@@ -853,6 +1027,11 @@ fn test_gate3_real_wasm_10_proofs_and_binary_checks() {
             mem
         );
         assert_eq!(rec.nonce, 0);
+        assert!(
+            proof_vec.len() <= GATE3_PROOF_LIMIT,
+            "proof #{idx} size {} B > {GATE3_PROOF_LIMIT} B",
+            proof_vec.len()
+        );
         assert!(cpu <= GATE3_CPU_LIMIT, "proof #{idx} CPU {cpu} > {GATE3_CPU_LIMIT}");
         assert!(mem <= GATE3_MEM_LIMIT, "proof #{idx} MEM {mem} > {GATE3_MEM_LIMIT}");
         assert!(
@@ -907,6 +1086,60 @@ fn test_gate3_real_wasm_10_proofs_and_binary_checks() {
             args,
         );
         assert!(res.is_err(), "real WASM verifier must reject forged proof {}", ff.name);
+    }
+
+    // Real WASM negative checks for Step S3: prev params, pow16, 15/17 last-layer coeffs, 1 changed coeff
+    {
+        let f0 = &bundles[0];
+        let pk0 = hex_arr::<32>(&f0.ed25519_pubkey_hex);
+        let j0 = hex::decode(&f0.journal_hex).unwrap();
+        let p0 = hex::decode(&f0.proof_hex).unwrap();
+        let prev: HonestHiddenFixture =
+            serde_json::from_str(include_str!("../tests/fixtures/prev_params_q22_p16_l1.json"))
+                .unwrap();
+        let pow16: HonestHiddenFixture =
+            serde_json::from_str(include_str!("../tests/fixtures/forged_pow16.json")).unwrap();
+        let mut p_17 = p0.clone();
+        p_17.extend_from_slice(&[0u8; 16]);
+        let mut p_mut = p0.clone();
+        let off = p_mut.len() - 16 * 16;
+        p_mut[off] ^= 0x01;
+
+        let neg_cases: [(&str, [u8; 32], Vec<u8>, Vec<u8>); 5] = [
+            (
+                "prev_params_q22_p16_l1",
+                hex_arr::<32>(&prev.ed25519_pubkey_hex),
+                hex::decode(&prev.journal_hex).unwrap(),
+                hex::decode(&prev.proof_hex).unwrap(),
+            ),
+            (
+                "forged_pow16",
+                hex_arr::<32>(&pow16.ed25519_pubkey_hex),
+                hex::decode(&pow16.journal_hex).unwrap(),
+                hex::decode(&pow16.proof_hex).unwrap(),
+            ),
+            ("last_layer_15_coeffs", pk0, j0.clone(), p0[..p0.len() - 16].to_vec()),
+            ("last_layer_17_coeffs", pk0, j0.clone(), p_17),
+            ("last_layer_1_coeff_changed", pk0, j0, p_mut),
+        ];
+        for (label, pk_a, j_v, p_v) in neg_cases {
+            let env_n = Env::default();
+            let t_id = env_n.register(table_wasm.as_slice(), ());
+            let v_id = env_n.register(verifier_wasm.as_slice(), (t_id,));
+            let ctx: BytesN<32> = env_n.crypto().sha256(&Bytes::from_slice(&env_n, &j_v)).into();
+            env_n.cost_estimate().budget().reset_unlimited();
+            let res = env_n.try_invoke_contract::<(), soroban_sdk::InvokeError>(
+                &v_id,
+                &Symbol::new(&env_n, "verify_full"),
+                (
+                    Bytes::from_slice(&env_n, &p_v),
+                    BytesN::from_array(&env_n, &pk_a),
+                    ctx,
+                )
+                    .into_val(&env_n),
+            );
+            assert!(res.is_err(), "real WASM verifier must reject {label}");
+        }
     }
 
     cpus.sort_unstable();

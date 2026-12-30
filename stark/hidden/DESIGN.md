@@ -16,10 +16,10 @@ encode(clamp(SHA-512(seed)[0..32]) * B) == ed25519_pubkey
 - **Transcript domain separation:**
   Before the first commitment challenge, the Fiat-Shamir channel absorbs:
   1. `DOMAIN_TAG_V2 = b"dormouse-pq/stark-recovery/v0002"` (32 bytes)
-  2. `CIRCUIT_CONSTS_DIGEST = SHA-256(ed25519_table.bin)` (32 bytes)
+  2. `CIRCUIT_CONSTANTS_DIGEST` (32-byte SHA-256 of `ed25519_table.bin`, SHA-512 IV/K, and layout constants)
   3. `ed25519_pubkey` (32 bytes)
   4. `context` (32 bytes)
-  5. `PcsConfig::mix_into(channel)` (`pow_bits = 16`, `log_blowup = 8`, `n_queries = 22`, `fold_step = 3`, `log_last_layer_degree_bound = 1`, `min_lifting_log_size = 0`).
+  5. `PcsConfig::mix_into(channel)` (`pow_bits = 20`, `log_blowup = 8`, `n_queries = 21`, `fold_step = 3`, `log_last_layer_degree_bound = 4`, `min_lifting_log_size = 0`; FRI folds `10 -> 7 -> 4`, 1 first layer + 1 inner layer + 16 canonical last-layer QM31 coefficients).
 
 ## 2. Trace Geometry (`N = 1,024` rows, `592` committed columns, `0` preprocessed Merkle columns)
 

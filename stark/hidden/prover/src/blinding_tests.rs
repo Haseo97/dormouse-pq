@@ -444,7 +444,7 @@ fn test_b1_b2_b3_b4_b5_full_scalar_hiding() {
         ("digit selectors pos/neg (570..586)", 570, 16),
         ("dc/dc_next/c_link/c_wrap/gap/b0 (586..592)", 587, 6),
     ];
-    eprintln!("=== Free-cell count vs max opened values per column type (q=22, 1024 rows) ===");
+    eprintln!("=== Free-cell count vs max opened values per column type (q={DEFAULT_N_QUERIES}, 1024 rows) ===");
     for (name, rep_col, count) in col_types {
         let mlen = trace_mask_len(rep_col);
         let b2_max = 4 * mlen + DEFAULT_N_QUERIES;
@@ -477,7 +477,7 @@ fn test_b1_b2_b3_b4_b5_full_scalar_hiding() {
         "[B.1] proof_bytes={} prove={prove_secs:.2}s native_verify={verif_ms:.2}ms",
         proof_bytes.len()
     );
-    assert!(proof_bytes.len() <= 125_000);
+    assert!(proof_bytes.len() <= 111_000, "proof exceeded new 111,000 B limit: {}", proof_bytes.len());
 
     let (oods_point, query_positions) = replay_verifier_points_v2(&proof, &pk, &TEST_CONTEXT, cfg);
     let q_len = query_positions.len();
@@ -952,12 +952,17 @@ fn test_cli_bundle_contains_no_secret_fields() {
 
 #[test]
 fn test_gate2_20_random_seeds_and_security_count() {
+    use std::time::Instant;
+    use stwo::core::proof_of_work::GrindOps;
+    use stwo::prover::backend::simd::SimdBackend;
+
     let cfg = pinned_pcs_config_v2();
     let public_polys = precompute_public_polys();
     let mut rng = StdRng::from_os_rng();
 
     let mut sizes = Vec::with_capacity(20);
     let mut prove_times = Vec::with_capacity(20);
+    let mut grind_times = Vec::with_capacity(20);
     let mut verify_times = Vec::with_capacity(20);
 
     for i in 0..20 {
@@ -965,6 +970,15 @@ fn test_gate2_20_random_seeds_and_security_count() {
         rng.fill_bytes(&mut seed);
         let mut ctx = [0u8; 32];
         rng.fill_bytes(&mut ctx);
+
+        // Measure standalone S-two grinding time (`SimdBackend::grind` on Keccak256Channel)
+        let mut gch = Keccak256Channel::default();
+        gch.mix_u32s(&[0x671D_0020u32, i as u32]);
+        let tg0 = Instant::now();
+        let nonce = SimdBackend::grind(&gch, cfg.pow_bits);
+        let grind_secs = tg0.elapsed().as_secs_f64();
+        assert!(gch.verify_pow_nonce(cfg.pow_bits, nonce));
+        grind_times.push(grind_secs);
 
         let (trace, pk) = generate_trace(&seed, true);
         let expected_pk = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
@@ -976,8 +990,8 @@ fn test_gate2_20_random_seeds_and_security_count() {
         let verif_ms = verify_hidden_proof_bytes(&bytes, &pk, &ctx, cfg, &public_polys)
             .unwrap_or_else(|e| panic!("Gate 2 native verify #{i} failed: {e}"));
         assert!(
-            bytes.len() <= 125_000,
-            "Gate 2 proof #{i} exceeded 125,000 B: {} B",
+            bytes.len() <= 111_000,
+            "Gate 2 proof #{i} exceeded 111,000 B: {} B",
             bytes.len()
         );
         sizes.push(bytes.len());
@@ -987,47 +1001,36 @@ fn test_gate2_20_random_seeds_and_security_count() {
 
     sizes.sort_unstable();
     prove_times.sort_by(|a, b| a.total_cmp(b));
+    grind_times.sort_by(|a, b| a.total_cmp(b));
     verify_times.sort_by(|a, b| a.total_cmp(b));
     let min_b = sizes[0];
     let med_b = (sizes[9] + sizes[10]) / 2;
     let max_b = sizes[19];
     let med_t = (prove_times[9] + prove_times[10]) * 0.5;
     let max_t = prove_times[19];
+    let med_g = (grind_times[9] + grind_times[10]) * 0.5;
+    let max_g = grind_times[19];
     let med_v = (verify_times[9] + verify_times[10]) * 0.5;
     let peak_rss_mib = read_vm_hwm_kib().map(|k| k as f64 / 1024.0).unwrap_or(0.0);
 
-    // Rough security count over 124-bit QM31 extension field (NOT a formal proof):
-    //   rho = 2^-8, log_blowup = 8, n_queries = 22, pow_bits = 16, fold_step = 3, N = 1024 (2^10)
-    //   1) Query phase (proven Johnson bound):
-    //      per-query soundness loss: -log2(sqrt(rho) + eps) where sqrt(rho) = 2^-4 = 1/16.
-    //      Conservative Johnson proximity margin at 2^-8: 4.0 - 0.2224 = 3.7776 bits/query
-    //      (same formula as S-two / Dormouse v1: 22 * 3.7776 = 83.11 bits; or without margin: 22 * 4 = 88 bits).
-    //   2) Grinding (PoW): +16.00 bits -> query + grinding = 99.11 bits (conservative) / 104.00 bits (raw Johnson).
-    //   3) Field-dependent interactive errors over |F| = |QM31| = (2^31 - 1)^4 ~= 2^124:
-    //      - Constraint batching (2,135 constraints, degree <= 3): <= 2135 / 2^124 ~= 2^-112.94
-    //      - DEEP / OODS quotienting (592+8=600 cols, 1,424 mask openings, deg 1024 on domain 2^18):
-    //        <= (1424 * 2^10) / 2^124 ~= 2^-103.52 (with linear batching of 600 cols: <= 600 * 2^18 / 2^124 ~= 2^-96.77 under worst-case list size)
-    //      - FRI folding with fold_step = 3 (fold factor 8, 3 layers: first + 2 inner):
-    //        per-round folding error <= (fold_factor * L) / |QM31|; with Johnson list size L <= 1/(2*eps) ~= 16,
-    //        3 * (8 * 16) / 2^124 = 384 / 2^124 ~= 2^-115.4
-    //   Overall bottleneck = min(99.11, 96.77, 103.52, 112.94, 115.4) >= 96 bits (rough count!).
     let query_bits_conservative: f64 = (DEFAULT_N_QUERIES as f64) * (4.0 - 0.2224);
     let query_plus_pow: f64 = query_bits_conservative + (DEFAULT_POW_BITS as f64);
     let batch_constraints_bits: f64 = 124.0 - (N_CONSTRAINTS as f64).log2();
-    let fold3_bits: f64 = 124.0 - (3.0f64 * 8.0 * 16.0).log2();
+    let fold3_bits: f64 = 124.0 - (((1 + N_FRI_INNER_LAYERS) as f64) * 8.0 * 16.0).log2();
     let col_batch_bits: f64 = 124.0 - ((N_TRACE_COLS + N_COMPOSITION_COLS) as f64 * (1u64 << (LOG_N_ROWS + DEFAULT_LOG_BLOWUP)) as f64).log2();
     let rough_min_bits = query_plus_pow.min(batch_constraints_bits).min(fold3_bits).min(col_batch_bits);
 
-    eprintln!("=== GATE 2 SUMMARY (20 real proofs from 20 random seeds) ===");
-    eprintln!("  proof bytes   : min={min_b} B | median={med_b} B | max={max_b} B (limit <= 125,000 B)");
-    eprintln!("  proving time  : median={med_t:.2}s | max={max_t:.2}s");
+    eprintln!("=== GATE 2 SUMMARY (20 real proofs from 20 random seeds, q={DEFAULT_N_QUERIES}, pow={DEFAULT_POW_BITS}, last_deg={DEFAULT_LOG_LAST_LAYER_DEGREE_BOUND}) ===");
+    eprintln!("  proof bytes   : min={min_b} B | median={med_b} B | max={max_b} B (limit <= 111,000 B)");
+    eprintln!("  proving time  : median={med_t:.2}s | max={max_t:.2}s (S2 limit <= 10.00s)");
+    eprintln!("  grinding time : median={med_g:.3}s | max={max_g:.3}s (pow_bits={DEFAULT_POW_BITS})");
     eprintln!("  native verify : median={med_v:.2}ms");
     eprintln!("  peak RSS      : {peak_rss_mib:.1} MiB");
     eprintln!("  rough security count (QM31 ~ 2^124, rough count, NOT a formal proof):");
     eprintln!("    query phase (conservative Johnson): {query_bits_conservative:.2} bits");
-    eprintln!("    grinding (pow_bits=16)            : +{DEFAULT_POW_BITS}.00 bits -> {query_plus_pow:.2} bits");
+    eprintln!("    grinding (pow_bits={DEFAULT_POW_BITS})            : +{DEFAULT_POW_BITS}.00 bits -> {query_plus_pow:.2} bits");
     eprintln!("    constraint batching (2135 cols)   : {batch_constraints_bits:.2} bits");
-    eprintln!("    FRI fold_step=3 (3 rounds)        : {fold3_bits:.2} bits");
+    eprintln!("    FRI fold_step=3 ({} rounds)        : {fold3_bits:.2} bits", 1 + N_FRI_INNER_LAYERS);
     eprintln!("    column/DEEP batching (worst-case) : {col_batch_bits:.2} bits");
     eprintln!("    minimum rough security count      : {rough_min_bits:.2} bits (limit >= 96 bits)");
 

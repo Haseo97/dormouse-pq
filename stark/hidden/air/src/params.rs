@@ -18,13 +18,14 @@ pub const CIRCUIT_CONSTANTS_DIGEST: [u8; 32] = [
     0x49, 0x6c, 0x44, 0xb3, 0x7e, 0x95, 0x65, 0xda,
 ];
 
-/// Primary PCS configuration: log_blowup = 8, n_queries = 22, pow_bits = 16, fold_step = 3,
-/// log_last_layer_degree_bound = 1 (gives folds 3, 3, 3 on 1024 rows -> 1 first layer + 2 inner layers).
+/// Primary PCS configuration: log_blowup = 8, n_queries = 21, pow_bits = 20, fold_step = 3,
+/// log_last_layer_degree_bound = 4 (gives folds 10 -> 7 -> 4 on 1024 rows -> 1 first layer + 1 inner layer,
+/// 16 canonical QM31 last-layer coefficients).
 pub const DEFAULT_LOG_BLOWUP: u32 = 8;
-pub const DEFAULT_N_QUERIES: usize = 22;
-pub const DEFAULT_POW_BITS: u32 = 16;
+pub const DEFAULT_N_QUERIES: usize = 21;
+pub const DEFAULT_POW_BITS: u32 = 20;
 pub const DEFAULT_FOLD_STEP: u32 = 3;
-pub const DEFAULT_LOG_LAST_LAYER_DEGREE_BOUND: u32 = 1;
+pub const DEFAULT_LOG_LAST_LAYER_DEGREE_BOUND: u32 = 4;
 pub const DEFAULT_MIN_LIFTING_LOG_SIZE: u32 = 0;
 
 /// Alternative PCS configuration (19 queries, log_blowup = 9, pow_bits = 16).
@@ -34,10 +35,10 @@ pub const ALT_N_QUERIES: usize = 19;
 /// Number of composition polynomial base columns (2 * SECURE_EXTENSION_DEGREE = 8).
 pub const N_COMPOSITION_COLS: usize = 8;
 
-/// Number of inner FRI layers for LOG_N_ROWS = 10, fold_step = 3, log_last_layer = 1.
-pub const N_FRI_INNER_LAYERS: usize = 2;
+/// Number of inner FRI layers for LOG_N_ROWS = 10, fold_step = 3, log_last_layer = 4 (10 -> 7 -> 4).
+pub const N_FRI_INNER_LAYERS: usize = 1;
 
-/// Number of QM31 coefficients in the last FRI layer polynomial (`1 << 1 = 2`).
+/// Number of QM31 coefficients in the last FRI layer polynomial (`1 << 4 = 16`).
 pub const N_FRI_LAST_LAYER_COEFFS: usize = 1 << DEFAULT_LOG_LAST_LAYER_DEGREE_BOUND;
 
 /// M31 modulus `2^31 - 1`.
