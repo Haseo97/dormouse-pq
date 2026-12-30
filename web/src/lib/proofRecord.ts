@@ -3,6 +3,10 @@ import {
   EXPLORER_TX_BASE,
   PINNED_IMAGE_ID,
   REGISTRY_V2_CONTRACT,
+  STARK_PROOF_SYSTEM,
+  STARK_RECOVERY_CONTRACT,
+  STARK_TABLE_CONTRACT,
+  STARK_VERIFIER_CONTRACT,
   VERIFIER_V32_CONTRACT,
 } from "../data/recordedEvidence.ts";
 
@@ -35,6 +39,26 @@ export interface DormouseProofRecord {
   ledger: number | null;
   cpu_instructions: number | null;
   fee_stroops: number | null;
+  timestamp_utc: string;
+}
+
+/** Record of a Section 04b simulation. The STARK path has a table contract and no image ID. */
+export interface DormouseStarkProofRecord {
+  schema: "dormouse-stark-proof-record/1";
+  action: "stark_register_recovery_simulate";
+  network: string;
+  registry_id: string;
+  verifier_id: string;
+  table_id: string;
+  proof_system: string;
+  proof_bytes: number;
+  journal: DecodedCanonicalJournal;
+  result: string;
+  ledger: number | null;
+  cpu_instructions: number | null;
+  fee_stroops: number | null;
+  /** Size before signing. One signature adds 72 bytes. */
+  unsigned_tx_bytes: number | null;
   timestamp_utc: string;
 }
 
@@ -125,7 +149,38 @@ export function buildProofRecord(params: {
   };
 }
 
-export function downloadProofRecordJson(record: DormouseProofRecord, filename: string): void {
+export function buildStarkProofRecord(params: {
+  journal: DecodedCanonicalJournal;
+  proofHex: string;
+  ledger?: number | null;
+  cpuInstructions?: number | null;
+  feeStroops?: number | null;
+  unsignedTxBytes?: number | null;
+  timestampUtc?: string;
+}): DormouseStarkProofRecord {
+  return {
+    schema: "dormouse-stark-proof-record/1",
+    action: "stark_register_recovery_simulate",
+    network: Networks.TESTNET,
+    registry_id: STARK_RECOVERY_CONTRACT,
+    verifier_id: STARK_VERIFIER_CONTRACT,
+    table_id: STARK_TABLE_CONTRACT,
+    proof_system: STARK_PROOF_SYSTEM,
+    proof_bytes: hexToBytes(params.proofHex).length,
+    journal: params.journal,
+    result: "SIMULATION_PASSED",
+    ledger: params.ledger ?? null,
+    cpu_instructions: params.cpuInstructions ?? null,
+    fee_stroops: params.feeStroops ?? null,
+    unsigned_tx_bytes: params.unsignedTxBytes ?? null,
+    timestamp_utc: params.timestampUtc ?? new Date().toISOString(),
+  };
+}
+
+export function downloadProofRecordJson(
+  record: DormouseProofRecord | DormouseStarkProofRecord,
+  filename: string
+): void {
   const blob = new Blob([`${JSON.stringify(record, null, 2)}\n`], {
     type: "application/json",
   });

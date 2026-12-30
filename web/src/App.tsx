@@ -48,6 +48,7 @@ import {
 import {
   type DecodedCanonicalJournal,
   buildProofRecord,
+  buildStarkProofRecord,
   decodeCanonicalJournal,
   downloadProofRecordJson,
 } from "./lib/proofRecord";
@@ -808,6 +809,21 @@ export default function App() {
     });
     const shortAddr = journal.stellar_g_address.slice(0, 10).toLowerCase();
     downloadProofRecordJson(record, `dormouse-simulate-${shortAddr}.json`);
+  }
+
+  function handleDownloadStarkSimulateRecord() {
+    if (!starkSimResult?.ok) return;
+    const journal = decodeCanonicalJournal(starkBundle.journal_hex);
+    const record = buildStarkProofRecord({
+      journal,
+      proofHex: starkBundle.proof_hex,
+      ledger: starkSimResult.latestLedger ?? null,
+      cpuInstructions: starkSimResult.cpuInstructions ?? null,
+      feeStroops: starkSimResult.estimatedTotalFeeStroops ?? null,
+      unsignedTxBytes: starkSimResult.txXdrBytes ?? null,
+    });
+    const shortAddr = journal.stellar_g_address.slice(0, 10).toLowerCase();
+    downloadProofRecordJson(record, `dormouse-stark-simulate-${shortAddr}.json`);
   }
 
   function handleDownloadSubmitRecord() {
@@ -1946,6 +1962,15 @@ export default function App() {
                       <div className="kv-row">
                         <span>Persistent Write</span>
                         <span className="kv-val">{starkSimResult.writeBytes} bytes</span>
+                      </div>
+                      <div className="record-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm mono"
+                          onClick={handleDownloadStarkSimulateRecord}
+                        >
+                          Download proof record (.json)
+                        </button>
                       </div>
                     </div>
                   ) : (

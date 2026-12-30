@@ -8,9 +8,13 @@ import {
   EXPLORER_TX_BASE,
   PINNED_IMAGE_ID,
   REGISTRY_V2_CONTRACT,
+  STARK_PROOF_SYSTEM,
+  STARK_RECOVERY_CONTRACT,
+  STARK_TABLE_CONTRACT,
+  STARK_VERIFIER_CONTRACT,
   VERIFIER_V32_CONTRACT,
 } from "../src/data/recordedEvidence.ts";
-import { buildProofRecord, decodeCanonicalJournal } from "../src/lib/proofRecord.ts";
+import { buildProofRecord, buildStarkProofRecord, decodeCanonicalJournal } from "../src/lib/proofRecord.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const demoBundle = JSON.parse(
@@ -63,4 +67,35 @@ test("buildProofRecord builds dormouse-proof-record/1 for Simulate and Submit", 
   });
   assert.equal(subRec.tx_hash, txHash);
   assert.equal(subRec.explorer_url, `${EXPLORER_TX_BASE}${txHash}`);
+});
+
+test("buildStarkProofRecord names the STARK contracts and holds no proof, key, or secret", () => {
+  const starkBundle = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../demo/stark-demo-bundle.json"), "utf8")
+  );
+  const journal = decodeCanonicalJournal(starkBundle.journal_hex);
+  const rec = buildStarkProofRecord({
+    journal,
+    proofHex: starkBundle.proof_hex,
+    ledger: 6522835,
+    cpuInstructions: 245011461,
+    feeStroops: 752263,
+    unsignedTxBytes: 112252,
+    timestampUtc: "2026-12-30T00:00:00.000Z",
+  });
+  assert.equal(rec.schema, "dormouse-stark-proof-record/1");
+  assert.equal(rec.action, "stark_register_recovery_simulate");
+  assert.equal(rec.network, Networks.TESTNET);
+  assert.equal(rec.registry_id, STARK_RECOVERY_CONTRACT);
+  assert.equal(rec.verifier_id, STARK_VERIFIER_CONTRACT);
+  assert.equal(rec.table_id, STARK_TABLE_CONTRACT);
+  assert.equal(rec.proof_system, STARK_PROOF_SYSTEM);
+  assert.equal(rec.proof_system, starkBundle.proof_system);
+  assert.equal(rec.proof_bytes, starkBundle.benchmarks.proof_bytes);
+  assert.equal(rec.journal.registry_id_hex, starkBundle.registry_id_hex);
+  assert.equal(rec.unsigned_tx_bytes, 112252);
+  assert.equal("image_id" in rec, false);
+  const text = JSON.stringify(rec);
+  assert.ok(text.length < 2000);
+  assert.equal(/scalar|seed|secret|proof_hex/.test(text), false);
 });
