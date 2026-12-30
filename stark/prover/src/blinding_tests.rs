@@ -204,6 +204,115 @@ fn m31_solve(mut mat: Vec<Vec<BaseField>>, mut rhs: Vec<BaseField>) -> Option<Ve
     Some(x)
 }
 
+fn build_b3_col_matrix(
+    free_rows: &[usize],
+    offs: &[usize],
+    l_oods: &[Vec<SecureField>],
+    query_points: &[CirclePoint<BaseField>],
+    l_query_shifted: &[Vec<Vec<BaseField>>],
+    trace_step: CirclePoint<BaseField>,
+    dedup_points: bool,
+) -> (Vec<Vec<BaseField>>, usize) {
+    let mut mat = Vec::new();
+    for &k in offs {
+        for coord in 0..4 {
+            mat.push(free_rows.iter().map(|&r| l_oods[k][r].to_m31_array()[coord]).collect());
+        }
+    }
+    let mut seen_pts: Vec<CirclePoint<BaseField>> = Vec::new();
+    let mut coinciding = 0usize;
+    for &k in offs {
+        let shift_pt = trace_step.mul_signed(OFFSETS[k]);
+        for (q_idx, &qp) in query_points.iter().enumerate() {
+            let pt = qp + shift_pt;
+            if dedup_points {
+                if seen_pts.contains(&pt) {
+                    coinciding += 1;
+                    continue;
+                }
+                seen_pts.push(pt);
+            }
+            mat.push(free_rows.iter().map(|&r| l_query_shifted[k][q_idx][r]).collect());
+        }
+    }
+    (mat, coinciding)
+}
+
+#[test]
+fn test_b3_coinciding_shifted_queries_dedup() {
+    let cfg = pinned_pcs_config();
+    let lifting_log_size = LOG_N_ROWS + cfg.fri_config.log_blowup_factor;
+    let trace_step = CanonicCoset::new(LOG_N_ROWS).step();
+    let lifting_domain = CanonicCoset::new(lifting_log_size).circle_domain();
+
+    // Two query points placed exactly one trace step apart so shifted query points coincide:
+    // p1 + (-1)*step == p0, p1 + (-2)*step == p0 + (-1)*step, p1 + (-3)*step == p0 + (-2)*step.
+    let p0 = lifting_domain.at(0);
+    let p1 = p0 + trace_step;
+    let query_points = vec![p0, p1];
+
+    // Deterministic extension-field OODS point outside the base-field circle domain.
+    let mut ch = Keccak256Channel::default();
+    ch.mix_u32s(&[0xB3, 0x01]);
+    let oods_point = CirclePoint::<SecureField>::get_random_point(&mut ch);
+    let oods_shifted: [CirclePoint<SecureField>; 8] =
+        core::array::from_fn(|k| oods_point + trace_step.mul_signed(OFFSETS[k]).into_ef());
+
+    let lagrange = build_lagrange_polys();
+    let mut l_oods = vec![vec![SecureField::zero(); N_ROWS]; 8];
+    for k in 0..8 {
+        for i in 0..N_ROWS {
+            l_oods[k][i] = lagrange[i].eval_at_point(oods_shifted[k]);
+        }
+    }
+    let mut l_query_shifted =
+        vec![vec![vec![BaseField::from_u32_unchecked(0); N_ROWS]; query_points.len()]; 8];
+    for k in 0..8 {
+        let shift_pt = trace_step.mul_signed(OFFSETS[k]);
+        for (q_idx, &qp) in query_points.iter().enumerate() {
+            let pt = (qp + shift_pt).into_ef();
+            for i in 0..N_ROWS {
+                l_query_shifted[k][q_idx][i] = lagrange[i].eval_at_point(pt).to_m31_array()[0];
+            }
+        }
+    }
+
+    let col = 0usize; // offsets [0, -1, -2, -3]
+    let free_rows = blinding_rows_for_col(col);
+    let offs = col_offset_indices(col);
+
+    // Naive counting includes 3 duplicate shifted points -> loses rank (21 < 24).
+    let (m_naive, _) = build_b3_col_matrix(
+        &free_rows,
+        offs,
+        &l_oods,
+        &query_points,
+        &l_query_shifted,
+        trace_step,
+        false,
+    );
+    let naive_rows = m_naive.len();
+    let naive_rank = m31_rank(m_naive);
+    assert_eq!(naive_rows, 4 * 4 + 2 * 4);
+    assert_eq!(naive_rank, naive_rows - 3, "old counting must lose rank on coinciding points");
+
+    // Distinct-point counting uses each evaluation point once -> full rank (21 == 21).
+    let (m_dedup, coinciding) = build_b3_col_matrix(
+        &free_rows,
+        offs,
+        &l_oods,
+        &query_points,
+        &l_query_shifted,
+        trace_step,
+        true,
+    );
+    let dedup_rows = m_dedup.len();
+    let dedup_rank = m31_rank(m_dedup);
+    assert_eq!(coinciding, 3);
+    assert_eq!(dedup_rows, naive_rows - 3);
+    assert_eq!(dedup_rank, dedup_rows, "new distinct-point counting must keep full rank");
+}
+
 #[test]
 fn test_step_b1_b2_b3_b4_b5_seed_hiding() {
     let cfg = pinned_pcs_config();
@@ -292,7 +401,7 @@ fn test_step_b1_b2_b3_b4_b5_seed_hiding() {
     }
 
     // B.2 & B.3: Standard and strict shifted-query linear rank tests
-    let build_col_matrix = |c: usize, shifted_queries: bool| -> Vec<Vec<BaseField>> {
+    let build_b2_matrix = |c: usize| -> Vec<Vec<BaseField>> {
         let free_rows = blinding_rows_for_col(c);
         let offs = col_offset_indices(c);
         let mut mat = Vec::new();
@@ -301,22 +410,35 @@ fn test_step_b1_b2_b3_b4_b5_seed_hiding() {
                 mat.push(free_rows.iter().map(|&r| l_oods[k][r].to_m31_array()[coord]).collect());
             }
         }
-        let q_offs: &[usize] = if shifted_queries { offs } else { &[0] };
-        for &k in q_offs {
-            for q_idx in 0..q_len {
-                mat.push(free_rows.iter().map(|&r| l_query_shifted[k][q_idx][r]).collect());
-            }
+        for q_idx in 0..q_len {
+            mat.push(free_rows.iter().map(|&r| l_query_shifted[0][q_idx][r]).collect());
         }
         mat
     };
 
+    let mut total_b3_coinciding = 0usize;
     for rep in [0usize, 64, 128, 192, 196, 200, 204] {
-        let m2 = build_col_matrix(rep, false);
+        let m2 = build_b2_matrix(rep);
         let r2 = m2.len();
         assert_eq!(m31_rank(m2), r2, "B.2 rank deficiency col {rep}");
-        let m3 = build_col_matrix(rep, true);
+
+        let free_rows = blinding_rows_for_col(rep);
+        let offs = col_offset_indices(rep);
+        let (m3, coinciding) = build_b3_col_matrix(
+            &free_rows,
+            offs,
+            &l_oods,
+            &query_points,
+            &l_query_shifted,
+            trace_step,
+            true,
+        );
+        total_b3_coinciding += coinciding;
         let r3 = m3.len();
         assert_eq!(m31_rank(m3), r3, "B.3 strict rank deficiency col {rep}");
+    }
+    if total_b3_coinciding > 0 {
+        eprintln!("B.3 coinciding shifted query points collapsed: {total_b3_coinciding}");
     }
 
     for is_sched_gate in [false, true] {
