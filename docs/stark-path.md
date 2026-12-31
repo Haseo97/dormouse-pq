@@ -468,6 +468,9 @@ cd scripts && npm ci && npm run verify
 
 # 7. Run the live before/after scalar-exposure comparison on Testnet (plus 8 offline tests in npm test)
 cd scripts && npm ci && npm run compare
+
+# 8. Run the owner-against-thief demo on Testnet (builds the prover if needed, simulation only, plus 12 offline tests in npm test)
+cd scripts && npm ci && npm run demo:stark
 ```
 
 ### Reproducing the deployed v0002 WASM hashes

@@ -49,10 +49,12 @@ export function runHostBinary({
   buildHint = "cargo build --release --manifest-path zkvm/Cargo.toml",
   wslDistro = "Ubuntu",
   captureStdout = false,
+  captureStderr = false,
 }) {
   const stdinMode = stdinInput !== null && stdinInput !== undefined ? "pipe" : "ignore";
   const stdoutMode = captureStdout ? "pipe" : "inherit";
-  const stdio = [stdinMode, stdoutMode, "inherit"];
+  const stdio = [stdinMode, stdoutMode, captureStderr ? "pipe" : "inherit"];
+  const encoding = captureStdout || captureStderr ? "utf8" : undefined;
 
   if (os.platform() === "win32") {
     const envKeys = Object.keys(envVars);
@@ -101,7 +103,7 @@ export function runHostBinary({
       {
         stdio,
         input: stdinInput ?? undefined,
-        encoding: captureStdout ? "utf8" : undefined,
+        encoding,
         env,
       }
     );
@@ -120,7 +122,7 @@ export function runHostBinary({
   return spawnSync(binPath, args, {
     stdio,
     input: stdinInput ?? undefined,
-    encoding: captureStdout ? "utf8" : undefined,
+    encoding,
     env: { ...process.env, ...envVars },
   });
 }
@@ -131,6 +133,7 @@ export function runStarkProverBinary({
   proverBin = null,
   wslDistro = "Ubuntu",
   captureStdout = false,
+  captureStderr = false,
 }) {
   return runHostBinary({
     envVars: {},
@@ -141,5 +144,6 @@ export function runStarkProverBinary({
     buildHint: "cargo +nightly-2026-01-15 build --release --manifest-path stark/hidden/prover/Cargo.toml",
     wslDistro,
     captureStdout,
+    captureStderr,
   });
 }
