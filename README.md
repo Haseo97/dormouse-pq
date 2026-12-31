@@ -312,6 +312,8 @@ node scripts/testnet-e2e-verify.mjs demo/testnet-demo-bundle.json demo-judge --s
 
 ### Path 2 — Generate Your Own Recovery Proof Locally (One-Command CLI)
 
+This path uses Groth16. The experimental STARK path needs no Docker and, after the build, proves in about 6–10 s on our laptop. Its commands are in the S-two STARK line of [For Judges](#for-judges-verify-in-60-seconds).
+
 Requires Linux x86_64 or Windows + WSL2 Ubuntu with `rzup` (`v3.2.0`), Docker Engine, and built `pq-recovery-host` (`cargo build --release --locked --manifest-path zkvm/Cargo.toml`). Install the script dependencies once with `npm --prefix scripts ci`.
 
 For **bash (Linux/WSL2)**, read the secret silently into a subshell so it never enters shell history (run one block at a time):

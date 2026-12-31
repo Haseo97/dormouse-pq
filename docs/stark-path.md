@@ -445,11 +445,11 @@ STARK_REQUIRE_WASM=1 cargo test --manifest-path stark/hidden/Cargo.toml -- --noc
 
 # 2. Scalar-hiding prover, circuit & blinding tests (11 tests: RFC 8032 + SEP-0005 + 1,000 seeds,
 #    15 forged witnesses, 18-group constraint removal, B.1-B.5 across 592 cols, 20-proof Gate 2) — nightly-2026-01-15
-cargo test --release --manifest-path stark/hidden/prover/Cargo.toml -- --nocapture
+(cd stark/hidden/prover && cargo test --release -- --nocapture)
 
 # 3. Earlier v0001 STARK contract tests (22 recovery + 65 stwo + 9 doc-tests) & prover B.1-B.5 (4 tests)
 cargo test --manifest-path stark/Cargo.toml -- --nocapture
-cargo test --release --manifest-path stark/prover/Cargo.toml -- --nocapture
+(cd stark/prover && cargo test --release -- --nocapture)
 
 # Optional: build both earlier WASMs, fetch the deployed Recovery Pin WASM, and enforce the two real-WASM tests
 stellar contract build --manifest-path stark/verifier/Cargo.toml --out-dir stark/target/wasm-out

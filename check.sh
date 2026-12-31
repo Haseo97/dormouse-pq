@@ -152,8 +152,8 @@ if [ "$WITH_STARK" -eq 1 ]; then
   case "$UNAME_S" in
     MINGW*|MSYS*|CYGWIN*)
       if command -v dlltool >/dev/null 2>&1 && command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
-        run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
-        run_group "Hidden STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/hidden/prover/Cargo.toml
+        run_group "STARK prover & B.1-B.5 (nightly)" bash -c 'cd stark/prover && cargo test --release'
+        run_group "Hidden STARK prover & B.1-B.5 (nightly)" bash -c 'cd stark/hidden/prover && cargo test --release'
       elif command -v wsl >/dev/null 2>&1; then
         PROVER_WIN_DIR="$(cygpath -w "$SCRIPT_DIR/stark/prover")"
         PROVER_WSL_DIR="$(wsl -e wslpath -u "$PROVER_WIN_DIR" | tr -d '\r')"
@@ -168,8 +168,8 @@ if [ "$WITH_STARK" -eq 1 ]; then
       ;;
     *)
       if command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q "nightly-2026-01-15"; then
-        run_group "STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/prover/Cargo.toml
-        run_group "Hidden STARK prover & B.1-B.5 (nightly)" cargo test --release --manifest-path stark/hidden/prover/Cargo.toml
+        run_group "STARK prover & B.1-B.5 (nightly)" bash -c 'cd stark/prover && cargo test --release'
+        run_group "Hidden STARK prover & B.1-B.5 (nightly)" bash -c 'cd stark/hidden/prover && cargo test --release'
       else
         echo ""
         echo "[NOTE] Skipping STARK prover nightly tests: rustup toolchain 'nightly-2026-01-15' not installed."
