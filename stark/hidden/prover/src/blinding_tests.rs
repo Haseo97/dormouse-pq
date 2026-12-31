@@ -6,7 +6,7 @@
 //!         curve registers x/y/t/U/V, carries, and aux+rho)
 //!   - B.5 Distinctness of two blinded proofs for the same seed & context
 //!   - Cross-version rejection (v0001 <-> v0002) and domain/pubkey/context binding
-//!   - Gate 2: 20 real proofs from 20 random seeds (<= 125,000 B each, native verify, timing, peak RSS)
+//!   - Gate 2: 20 real proofs from 20 random seeds (<= 111,000 B each, native verify, timing, peak RSS)
 //!
 //! Blinding note: Every proof masks all free cells and `rho` columns with fresh uniform M31
 //! randomness from the OS CSPRNG (`getrandom`). Hiding is empirically tested here, but there is

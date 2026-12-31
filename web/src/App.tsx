@@ -1269,9 +1269,9 @@ export default function App() {
                 <strong>Simulate</strong> runs a live{" "}
                 <span className="mono">simulateTransaction</span> against Stellar Testnet RPC
                 without changing state or nonce (repeatable anytime).{" "}
-                <strong>Submit for real</strong> is disabled for the official demo bundle (already
-                recorded in <a href="#recorded-transactions">Section 04</a>) and enabled for any
-                available <strong>Judge bundle</strong> or your own uploaded unspent bundle.
+                <strong>Submit for real</strong> is disabled for the official demo bundle to keep
+                its nonce at 0, and enabled for any available <strong>Judge bundle</strong> or your
+                own uploaded unspent bundle.
               </p>
 
               <div className="btn-row mb-16">

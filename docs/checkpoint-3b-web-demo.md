@@ -3,6 +3,8 @@
 > **Status:** Completed and verified E2E directly against Stellar Testnet RPC (`soroban-testnet.stellar.org`).  
 > **Selected theme:** **Theme B — Dark Terminal / Cryptographic Vault** (`#090D16` / `#101724`, accents `#10B981` + `#38BDF8`, fonts `JetBrains Mono` + `Space Grotesk`).  
 > **Demo bundle:** `demo/testnet-demo-bundle.json` (`GD5BDZGASBEOJ2HOZBGGJ2U3GELJ5ORBA427WURFVVN4FNCUCCBVW4YB`) remains **UNSPENT (`nonce = 0`)**.
+>
+> **Note:** This page describes the first version of the web demo (2026-12-17). Since then, the fonts are self-hosted, the CPU share uses the 400M Testnet limit, and the official demo bundle is simulate-only.
 
 ---
 

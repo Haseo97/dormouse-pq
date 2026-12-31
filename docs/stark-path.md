@@ -60,7 +60,7 @@ The hidden verifier and table contracts were rewritten to do the same checks wit
 | Earlier v0002 (`GB6AWADH…`, `106,549 B` proof) | [`f3047125…12ec`](https://stellar.expert/explorer/testnet/tx/f3047125c979fc6060406184ba06e19064a89b8756e6d62d59443d7b943712ec) | `289,143,776` (`72.3%` of 400M) | `111,300` | `689,004` |
 | Current v0002 (`GBZXMDZ6…`, `105,397 B` proof) | [`c1da86ba…0c16e`](https://stellar.expert/explorer/testnet/tx/c1da86ba8992f7c948c25eee4f866532030d0a4284a47c1197620c57e130c16e) | `243,168,614` (`60.8%` of 400M) | `110,148` | `674,361` |
 
-The two live transactions use different disposable accounts and proofs, and CPU varies a little with the proof. `stark_hidden_recovery.opt.wasm` stayed byte-identical (`17,381 B`, SHA-256 `abaaa985…b2b9`).
+The two live transactions use different disposable accounts and proofs, and CPU varies a little with the proof. `stark_hidden_recovery.opt.wasm` stayed byte-identical (`17,381 B`, SHA-256 `abaaa985…f2b9`).
 
 **What changed:**
 - Added `stark/hidden/air/src/qm31_fast.rs` (exported in `stark/hidden/air/src/lib.rs`) with integer-only `QM31` kernels for 51x51 limb products (Karatsuba with late reduction) and table selection.
