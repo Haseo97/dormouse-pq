@@ -3,6 +3,8 @@
 Date: 2026-12-17  
 Network: Stellar Testnet (`Test SDF Network ; September 2015`, Protocol 30 / `stellar-core 30.0.0`)
 
+Note: this report describes the state on 2026-12-17, so the test list below is not the current one. The [README](../README.md) has the current contracts and tests.
+
 ---
 
 ## 1. Complete Test Inventory (37/37 PASS)

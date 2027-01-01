@@ -3,7 +3,7 @@
 Date: 2026-12-17  
 Network: Stellar Testnet (`Test SDF Network ; September 2015`, Protocol 30 / `stellar-core 30.0.0`)
 
-Note: the CPU percentages below use a 100M limit. The per-transaction Testnet limit is 400M (checked 2026-12-22), and the [README](../README.md#system-requirements--measured-proving-benchmarks) has the current percentages.
+Note: this report describes the state on 2026-12-17, with the first version of the registry. The [README](../README.md) has the current contracts and tests. The CPU percentages below use a 100M limit. The per-transaction Testnet limit is 400M (checked 2026-12-22), and the [README](../README.md#system-requirements--measured-proving-benchmarks) has the current percentages.
 
 ---
 

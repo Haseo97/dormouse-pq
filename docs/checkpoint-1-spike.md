@@ -5,7 +5,7 @@ Network: Stellar Testnet (`Test SDF Network ; September 2015`, Protocol 30 / `st
 Local Host: Windows x86_64 (`AMD64`), 12 logical CPUs, 15.25 GB RAM + WSL2 Ubuntu (`11 GiB RAM` + `16 GiB swap` via `.wslconfig`) + native Linux Docker Engine `29.1.3` (no Docker Desktop overhead), no NVIDIA GPU.  
 Toolchain: `rustc 1.100.1`, `stellar-cli 30.1.0`, `soroban-sdk 30.0.0`, RISC Zero `v3.2.0` (`risc0-zkvm =3.2.0`, `risc0-build 3.0.8`, `r0vm 3.2.0`, `risczero/risc0-groth16-prover:v2026-12-01.1`).
 
-Note: the CPU percentages below use a 100M limit. The per-transaction Testnet limit is 400M (checked 2026-12-22), and the [README](../README.md#system-requirements--measured-proving-benchmarks) has the current percentages.
+Note: this report describes the state on 2026-12-17. Since then, the prover CLI also accepts SEP-5 recovery phrases (limitation 6 below), and the [README](../README.md) has the current contracts, tests, and limits. The CPU percentages below use a 100M limit. The per-transaction Testnet limit is 400M (checked 2026-12-22), and the [README](../README.md#system-requirements--measured-proving-benchmarks) has the current percentages.
 
 ---
 

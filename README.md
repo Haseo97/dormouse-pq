@@ -371,7 +371,7 @@ node scripts/sign-action.mjs --key my-recovery-bundle.pq-key.json --message "aut
 
 ## Running Tests
 
-Run all non-zkVM verification checks (groups 1–5 below) in one command (~54 s on a warm Cargo cache):
+Run all non-zkVM verification checks (groups 1–5 below) in one command (about 1 minute on a warm Cargo cache):
 
 ```bash
 ./check.sh               # groups 1–5 (no Stellar identity, no on-chain transactions)
@@ -394,7 +394,7 @@ cargo test
 # 2. TypeScript client error mapper
 node --test client/src/errors.test.ts
 
-# 3. Install CLI script dependencies, then run SEP-5 & Mainnet safety guard tests
+# 3. Install CLI script dependencies, then run their 36 tests (seed input and Mainnet guard, scalar exposure, STARK demo)
 npm --prefix scripts ci
 npm --prefix scripts test
 
@@ -412,7 +412,7 @@ cargo test --manifest-path stark/Cargo.toml && cargo test --manifest-path stark/
 (cd stark/prover && cargo test --release) && (cd stark/hidden/prover && cargo test --release)
 ```
 
-> *Why `zkvm` is excluded from the root Cargo workspace:* `risc0-build` compiles the RISC-V guest ELF via `rzup` (Linux x86_64 / macOS arm64 only), so the root `Cargo.toml` excludes `zkvm` to keep `cargo test` portable on native Windows. On Linux/WSL2, `cargo test --manifest-path zkvm/Cargo.toml` executes both the pinned guest binary and a freshly compiled guest inside `risc0_zkvm::default_executor()` and verifies byte-for-byte journal parity with `pq_recovery_core::compute_recovery_journal` (while full STARK + Groth16 proving is additionally verified end-to-end on Testnet).
+> *Why `zkvm` is excluded from the root Cargo workspace:* `risc0-build` compiles the RISC-V guest ELF via `rzup` (Linux x86_64 / macOS arm64 only), so the root `Cargo.toml` excludes `zkvm` to keep `cargo test` portable on native Windows. On Linux/WSL2, `cargo test --manifest-path zkvm/Cargo.toml` executes both the pinned guest binary and a freshly compiled guest inside `risc0_zkvm::default_executor()` and verifies byte-for-byte journal parity with `pq_recovery_core::compute_recovery_journal` (full RISC Zero proving with the Groth16 wrap is also checked end to end on Testnet). The `stark/` folder is excluded too and has its own workspaces (group 7).
 
 ---
 

@@ -130,7 +130,7 @@ run_group "1. Rust workspace (cargo test)" cargo test
 # 2. TypeScript client error mapper
 run_group "2. Client error mapper" node --test client/src/errors.test.ts
 
-# 3. CLI scripts dependencies + SEP-5 & Mainnet safety guard tests
+# 3. CLI scripts dependencies + tests (seed input and Mainnet guard, scalar exposure, STARK demo)
 run_group "3. Scripts (npm ci + test)" bash -c 'npm --prefix scripts ci && npm --prefix scripts test'
 
 # 4. Web dependencies + typecheck + unit tests + production build

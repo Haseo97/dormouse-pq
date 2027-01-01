@@ -6,6 +6,7 @@
  * + FIPS 204 ML-DSA-44 challenge signature) and saves the new secret ML-DSA-44
  * key seed separately to `--pq-key-out` (default: `<out>.pq-key.json`, mode 0600 on Unix)
  * before proving starts, without ever writing the raw Ed25519 seed to disk.
+ * With `--stark`, it makes an S-two STARK proof instead of the Groth16 proof (see docs/stark-path.md).
  *
  * Examples (bash on Linux/WSL2 — keeps secrets out of shell history):
  *   ( read -rsp 'Testnet seed (S...): ' SECRET && echo && printf '%s\n' "$SECRET" | node scripts/prove-recovery.mjs --seed - --out my-bundle.json )

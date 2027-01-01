@@ -447,7 +447,7 @@ STARK_REQUIRE_WASM=1 cargo test --manifest-path stark/hidden/Cargo.toml -- --noc
 #    15 forged witnesses, 18-group constraint removal, B.1-B.5 across 592 cols, 20-proof Gate 2) — nightly-2026-01-15
 (cd stark/hidden/prover && cargo test --release -- --nocapture)
 
-# 3. Earlier v0001 STARK contract tests (22 recovery + 65 stwo + 9 doc-tests) & prover B.1-B.5 (4 tests)
+# 3. Earlier v0001 STARK contract tests (22 recovery + 1 verifier + 65 stwo + 9 doc-tests) & prover B.1-B.5 (4 tests)
 cargo test --manifest-path stark/Cargo.toml -- --nocapture
 (cd stark/prover && cargo test --release -- --nocapture)
 
@@ -457,7 +457,7 @@ stellar contract build --manifest-path stark/recovery/Cargo.toml --out-dir stark
 stellar contract fetch --id CCXK2NKJ3KAQSEBZKIZNKKTW2DKFRF2WCOG3RBZCTTD2SJ4DOO5TWFZD --network testnet --out-file stark/target/wasm-out/recovery_pin.wasm
 STARK_REQUIRE_WASM=1 cargo test --manifest-path stark/Cargo.toml -- --nocapture
 
-# 4. Generate a disposable Testnet scalar-hiding STARK bundle locally (~6-8 s after initial build)
+# 4. Generate a disposable Testnet scalar-hiding STARK bundle locally (~6-10 s after initial build)
 node scripts/prove-recovery.mjs --stark --random-demo --out my-stark-bundle.json
 
 # 5. Run full offline suite including both STARK paths (9 groups)
